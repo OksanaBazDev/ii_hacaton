@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1200" viewBox="0 0 1800 1200">
+<defs>
+  <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0f172a" flood-opacity="0.10"/></filter>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker>
+  <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#d97706"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f8fafc"/>
+<text x="50" y="55" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="700" fill="#0f172a">Архитектура решения</text>
+<text x="50" y="88" font-family="Segoe UI, Arial, sans-serif" font-size="17" fill="#64748b">Цифровой помощник руководителя · путь от запроса до ответа · демо-стенд 28.11.2026</text>
+
+<text x="50" y="110" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#2563eb" letter-spacing="1.2">ВХОДЫ</text>
+<text x="50" y="260" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#7c3aed" letter-spacing="1.2">ПРИЁМ</text>
+<text x="50" y="415" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#0f766e" letter-spacing="1.2">РЕШЕНИЯ</text>
+<text x="50" y="625" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#b45309" letter-spacing="1.2">ДЕЙСТВИЯ</text>
+<text x="50" y="810" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#475569" letter-spacing="1.2">ДАННЫЕ</text>
+<rect x="50" y="120" width="390" height="92" rx="14" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="50" y="120" width="7" height="92" rx="3.5" fill="#2563eb"/>
+<text x="72" y="149" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Telegram</text>
+<text x="72" y="173" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">команды, кнопки, PDF</text>
+<rect x="470" y="120" width="390" height="92" rx="14" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="470" y="120" width="7" height="92" rx="3.5" fill="#2563eb"/>
+<text x="492" y="149" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Workplace Web</text>
+<text x="492" y="173" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">дайджест, протоколы, задачи</text>
+<rect x="890" y="120" width="390" height="92" rx="14" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="890" y="120" width="7" height="92" rx="3.5" fill="#2563eb"/>
+<text x="912" y="149" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Почта и календарь</text>
+<text x="912" y="173" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">Яндекс IMAP/SMTP/CalDAV</text>
+<rect x="1310" y="120" width="390" height="92" rx="14" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1310" y="120" width="7" height="92" rx="3.5" fill="#2563eb"/>
+<text x="1332" y="149" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Встреча Dion</text>
+<text x="1332" y="173" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">аватар + запись встречи</text>
+<rect x="50" y="270" width="390" height="105" rx="14" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="50" y="270" width="7" height="105" rx="3.5" fill="#7c3aed"/>
+<text x="72" y="299" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Caddy + Basic Auth</text>
+<text x="72" y="323" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">единая точка входа</text>
+<text x="72" y="343" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">маршруты /api и /avatar</text>
+<rect x="470" y="270" width="390" height="105" rx="14" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="470" y="270" width="7" height="105" rx="3.5" fill="#7c3aed"/>
+<text x="492" y="299" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">API / Telegram Bot</text>
+<text x="492" y="323" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">команды, вебхуки, ответы</text>
+<text x="492" y="343" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">tenant-изоляция</text>
+<rect x="890" y="270" width="390" height="105" rx="14" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="890" y="270" width="7" height="105" rx="3.5" fill="#7c3aed"/>
+<text x="912" y="299" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Scheduler</text>
+<text x="912" y="323" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">утренний дайджест</text>
+<text x="912" y="343" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">напоминания и сроки</text>
+<rect x="1310" y="270" width="390" height="105" rx="14" fill="#f5f3ff" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="7 5" filter="url(#shadow)"/>
+<rect x="1310" y="270" width="7" height="105" rx="3.5" fill="#7c3aed"/>
+<text x="1332" y="299" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Recorder + Watcher</text>
+<text x="1332" y="323" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">запись → GigaAM → ready</text>
+<text x="1332" y="343" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">протокол в Telegram</text>
+<rect x="50" y="425" width="390" height="160" rx="14" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="50" y="425" width="7" height="160" rx="3.5" fill="#0f766e"/>
+<text x="72" y="454" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Контекст и профиль</text>
+<text x="72" y="478" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">SQLite: люди, встречи,</text>
+<text x="72" y="498" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">письма, задачи, протоколы</text>
+<text x="72" y="518" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">профиль руководителя</text>
+<rect x="470" y="425" width="390" height="160" rx="14" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="470" y="425" width="7" height="160" rx="3.5" fill="#0f766e"/>
+<text x="492" y="454" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Правила и guard</text>
+<text x="492" y="478" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">v2: 80/80 на демо</text>
+<text x="492" y="498" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">деньги / кадры / стратегия</text>
+<text x="492" y="518" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">→ вопрос руководителю</text>
+<rect x="890" y="425" width="390" height="160" rx="14" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="890" y="425" width="7" height="160" rx="3.5" fill="#0f766e"/>
+<text x="912" y="454" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">LLM-агент</text>
+<text x="912" y="478" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">DeepSeek deepseek-chat</text>
+<text x="912" y="498" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">смысл: решения, задачи,</text>
+<text x="912" y="518" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">вопросы, саммари</text>
+<text x="912" y="538" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">JSON → Zod-валидация</text>
+<rect x="1310" y="425" width="390" height="160" rx="14" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1310" y="425" width="7" height="160" rx="3.5" fill="#0f766e"/>
+<text x="1332" y="454" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Протокол и задачи</text>
+<text x="1332" y="478" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">решения, роли, сроки</text>
+<text x="1332" y="498" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">зависимости, followup</text>
+<text x="1332" y="518" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">письмо, встреча, Jira</text>
+<rect x="50" y="635" width="390" height="110" rx="14" fill="#fffbeb" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="7 5" filter="url(#shadow)"/>
+<rect x="50" y="635" width="7" height="110" rx="3.5" fill="#b45309"/>
+<text x="72" y="664" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Яндекс</text>
+<text x="72" y="688" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">почта + PDF</text>
+<text x="72" y="708" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">календарь CalDAV</text>
+<rect x="470" y="635" width="390" height="110" rx="14" fill="#fff7ed" stroke="#b45309" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="470" y="635" width="7" height="110" rx="3.5" fill="#b45309"/>
+<text x="492" y="664" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#0f172a">Утверждение</text>
+<text x="492" y="688" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">человек подтверждает</text>
+<text x="492" y="708" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">действия и внешние отправки</text>
+<rect x="890" y="635" width="390" height="110" rx="14" fill="#fffbeb" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="7 5" filter="url(#shadow)"/>
+<rect x="890" y="635" width="7" height="110" rx="3.5" fill="#b45309"/>
+<text x="912" y="664" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Atlassian</text>
+<text x="912" y="688" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">Jira: задачи и статусы</text>
+<text x="912" y="708" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">Confluence: страница</text>
+<rect x="1310" y="635" width="390" height="110" rx="14" fill="#fffbeb" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="7 5" filter="url(#shadow)"/>
+<rect x="1310" y="635" width="7" height="110" rx="3.5" fill="#b45309"/>
+<text x="1332" y="664" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Telegram + аватар</text>
+<text x="1332" y="688" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">ответы и PDF</text>
+<text x="1332" y="708" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">Fish Audio + Simli</text>
+<rect x="50" y="820" width="500" height="135" rx="14" fill="#f1f5f9" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="50" y="820" width="7" height="135" rx="3.5" fill="#475569"/>
+<text x="72" y="849" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">SQLite workplace.db</text>
+<text x="72" y="873" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">люди · встречи · сегменты · письма</text>
+<text x="72" y="893" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">решения · протоколы · задачи</text>
+<text x="72" y="913" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">календарь · правила · события</text>
+<rect x="590" y="820" width="500" height="135" rx="14" fill="#f1f5f9" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="590" y="820" width="7" height="135" rx="3.5" fill="#475569"/>
+<text x="612" y="849" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">FTS5 + файлы</text>
+<text x="612" y="873" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">поиск по расшифровкам</text>
+<text x="612" y="893" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">PDF, вложения, WAV</text>
+<text x="612" y="913" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">audit/event log</text>
+<rect x="1130" y="820" width="570" height="135" rx="14" fill="#f1f5f9" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1130" y="820" width="7" height="135" rx="3.5" fill="#475569"/>
+<text x="1152" y="849" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Обучение</text>
+<text x="1152" y="873" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">correction: правка руководителя</text>
+<text x="1152" y="893" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">learned_triage_rule: тема → действие</text>
+<text x="1152" y="913" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#475569">правило применяется до модели</text>
+<path d="M 245 212 C 245 240.0, 245 240.0, 245 268" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 665 212 C 665 240.0, 665 240.0, 665 268" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 1085 212 C 1085 240.0, 1085 240.0, 1085 268" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 1505 212 C 1505 240.0, 1505 240.0, 1505 268" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 245 375 C 245 399.0, 245 399.0, 245 423" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 665 375 C 665 399.0, 665 399.0, 665 423" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 1085 375 C 1085 399.0, 1085 399.0, 1085 423" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 1505 375 C 1505 399.0, 1505 399.0, 1505 423" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 440 505 C 440 505.0, 468 505.0, 468 505" fill="none" stroke="#0f766e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 860 505 C 860 505.0, 888 505.0, 888 505" fill="none" stroke="#0f766e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 1280 505 C 1280 505.0, 1308 505.0, 1308 505" fill="none" stroke="#0f766e" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 1505 585 C 1505 609.0, 860 609.0, 860 633" fill="none" stroke="#b45309" stroke-width="2" marker-end="url(#arrow-amber)"/>
+<text x="1182.5" y="601.0" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#64748b">после проверки</text>
+<path d="M 470 690 C 470 690.0, 442 690.0, 442 690" fill="none" stroke="#b45309" stroke-width="2" marker-end="url(#arrow-amber)"/>
+<path d="M 860 690 C 860 690.0, 888 690.0, 888 690" fill="none" stroke="#b45309" stroke-width="2" marker-end="url(#arrow-amber)"/>
+<path d="M 245 745 C 245 781.5, 245 781.5, 245 818" fill="none" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="245.0" y="773.5" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#64748b">send / log</text>
+<path d="M 1085 745 C 1085 781.5, 1085 781.5, 1085 818" fill="none" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 1505 745 C 1505 781.5, 1505 781.5, 1505 818" fill="none" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 1505 375 C 1505 399.0, 1505 399.0, 1505 423" fill="none" stroke="#7c3aed" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 1505 585 C 1505 609.0, 1505 609.0, 1505 633" fill="none" stroke="#b45309" stroke-width="2" marker-end="url(#arrow-amber)"/>
+<text x="1505.0" y="601.0" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#64748b">ответ</text>
+<rect x="50" y="1035" width="1700" height="80" rx="14" fill="#0f172a"/>
+<text x="78" y="1068" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#f8fafc">Принцип: модель предлагает смысл · правила ограничивают риск · человек утверждает действие</text>
+<text x="78" y="1094" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#94a3b8">Внешние сервисы: Яндекс · Atlassian · Telegram · DeepSeek · Fish Audio · Simli · Dion · Meeting Recorder</text>
+</svg>

@@ -1,4 +1,4 @@
-# ii_hacaton — цифровой помощник руководителя
+﻿# ii_hacaton — цифровой помощник руководителя
 
 Демо-стенд: **http://186.243.219.9** (`demo` / `demo`).
 
@@ -71,7 +71,5 @@ Recorder API: `http://127.0.0.1:17340`.
 
 ## Документация
 
-- [Демо на 3 минуты](docs/DEMO-3MIN.md)
-- [Аудит сценариев](docs/DEMO-AUDIT.md)
 - [Handover](docs/HANDOVER.md)
 - [Watcher встреч](docs/MEETING-WATCHER.md)

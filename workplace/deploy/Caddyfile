@@ -1,0 +1,18 @@
+:80 {
+	encode gzip
+
+	handle_path /avatar/* {
+		reverse_proxy host.docker.internal:8770
+	}
+
+	handle /media/* {
+		reverse_proxy host.docker.internal:8770
+	}
+
+	handle {
+		basic_auth {
+			demo $2a$14$HdbiyxpfzbmHZY2DFQmzbuGgo8IpXfO/r/VIxb85/2zqoEJWRDdxa
+		}
+		reverse_proxy app:4173
+	}
+}

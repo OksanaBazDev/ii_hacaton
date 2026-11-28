@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1720" height="560" viewBox="0 0 1720 560">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+    <marker id="arrL" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/></marker>
+  </defs>
+  <rect width="1720" height="560" fill="#ffffff"/>
+  <text x="40" y="46" font-family="Segoe UI,Arial" font-size="24" font-weight="700" fill="#0f172a">Сквозной поток</text>
+  <text x="40" y="72" font-family="Segoe UI,Arial" font-size="13" fill="#64748b">Письмо и встреча проходят один и тот же путь: сигнал → разбор → человек → задача → публикация → синхронизация</text>
+  <g><rect x="30" y="150" width="200" height="80" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="2"/>
+  <text x="44" y="178" font-size="14" font-weight="600" fill="#0f172a">Сигнал</text><text x="44" y="202" font-size="12" fill="#475569">письмо, встреча</text><text x="44" y="219" font-size="12" fill="#475569">ручной ввод</text></g>
+<g><rect x="270" y="150" width="200" height="80" rx="10" fill="#f8fafc" stroke="#0f172a" stroke-width="2"/>
+  <text x="284" y="178" font-size="14" font-weight="600" fill="#0f172a">source_signal</text><text x="284" y="202" font-size="12" fill="#475569">дедуп</text><text x="284" y="219" font-size="12" fill="#475569">тенант</text></g>
+<g><rect x="510" y="150" width="240" height="80" rx="10" fill="#fff7ed" stroke="#f97316" stroke-width="2"/>
+  <text x="524" y="178" font-size="14" font-weight="600" fill="#0f172a">Триаж</text><text x="524" y="202" font-size="12" fill="#475569">предохранитель → LLM</text><text x="524" y="219" font-size="12" fill="#475569">5 действий</text></g>
+<g><rect x="790" y="150" width="220" height="80" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+  <text x="804" y="178" font-size="14" font-weight="600" fill="#0f172a">Дайджест в TG</text><text x="804" y="202" font-size="12" fill="#475569">план + решения</text><text x="804" y="219" font-size="12" fill="#475569">кнопки</text></g>
+<g><rect x="1050" y="150" width="200" height="80" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+  <text x="1064" y="178" font-size="14" font-weight="600" fill="#0f172a">Решение</text><text x="1064" y="202" font-size="12" fill="#475569">✅ / ❌</text><text x="1064" y="219" font-size="12" fill="#475569">правка = обучение</text></g>
+<g><rect x="1290" y="150" width="180" height="80" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+  <text x="1304" y="178" font-size="14" font-weight="600" fill="#0f172a">Задача</text><text x="1304" y="202" font-size="12" fill="#475569">вид, исполнитель</text><text x="1304" y="219" font-size="12" fill="#475569">статус</text></g>
+<g><rect x="1500" y="150" width="180" height="80" rx="10" fill="#fdf2f8" stroke="#db2777" stroke-width="2"/>
+  <text x="1514" y="178" font-size="14" font-weight="600" fill="#0f172a">Jira</text><text x="1514" y="202" font-size="12" fill="#475569">DVLENGEXL</text><text x="1514" y="219" font-size="12" fill="#475569">публикация</text></g>
+<g><rect x="30" y="400" width="200" height="80" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="2"/>
+  <text x="44" y="428" font-size="14" font-weight="600" fill="#0f172a">Встреча</text><text x="44" y="452" font-size="12" fill="#475569">транскрипт</text></g>
+<g><rect x="270" y="400" width="240" height="80" rx="10" fill="#fff7ed" stroke="#f97316" stroke-width="2"/>
+  <text x="284" y="428" font-size="14" font-weight="600" fill="#0f172a">Протокол</text><text x="284" y="452" font-size="12" fill="#475569">саммари + цитаты</text><text x="284" y="469" font-size="12" fill="#475569">задачи, решения</text></g>
+<g><rect x="550" y="400" width="220" height="80" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+  <text x="564" y="428" font-size="14" font-weight="600" fill="#0f172a">Утверждение</text><text x="564" y="452" font-size="12" fill="#475569">кнопка в TG</text></g>
+<g><rect x="810" y="400" width="260" height="80" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+  <text x="824" y="428" font-size="14" font-weight="600" fill="#0f172a">Задачи и письмо</text><text x="824" y="452" font-size="12" fill="#475569">task + outbox</text><text x="824" y="469" font-size="12" fill="#475569">календарь</text></g>
+<g><rect x="1400" y="400" width="280" height="80" rx="10" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2"/>
+  <text x="1414" y="428" font-size="14" font-weight="600" fill="#0f172a">Обратная синхронизация</text><text x="1414" y="452" font-size="12" fill="#475569">Jira → задача</text><text x="1414" y="469" font-size="12" fill="#475569">путь переходов</text></g>
+  <path d="M230,190 L266,190" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M470,190 L506,190" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M750,190 L786,190" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M1010,190 L1046,190" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M1250,190 L1286,190" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M1470,190 L1496,190" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M230,440 L266,440" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M510,440 L546,440" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M770,440 L806,440" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M1590,230 L1590,396" fill="none" stroke="#475569" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arr)"/><text x="1596" y="320" font-size="11" fill="#64748b">статус</text>
+<path d="M1400,440 L1380,440 L1380,234" fill="none" stroke="#475569" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arr)"/><text x="1180" y="432" font-size="11" fill="#64748b">обновление задачи</text>
+</svg>

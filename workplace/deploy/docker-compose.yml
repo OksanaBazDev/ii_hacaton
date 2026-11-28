@@ -1,0 +1,77 @@
+name: workplace-demo
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file:
+      - .env
+    volumes:
+      - workplace-data:/app/data
+      - workplace-files:/app/outbox
+      - /opt/meeting-recorder/data:/meeting-data:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4173/api/tenants').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  telegram:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file:
+      - .env
+    environment:
+      HTTP_PROXY: http://host.docker.internal:10811
+      HTTPS_PROXY: http://host.docker.internal:10811
+      NO_PROXY: localhost,127.0.0.1,app
+      NODE_USE_ENV_PROXY: "1"
+      TELEGRAM_CURL_PROXY: http://172.17.0.1:10811
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["node", "--env-file=.env", "scripts/telegram-bot.ts", "work"]
+    depends_on:
+      - app
+    restart: unless-stopped
+    volumes:
+      - workplace-data:/app/data
+
+  scheduler:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file:
+      - .env
+    environment:
+      TZ: Europe/Moscow
+      TELEGRAM_CURL_PROXY: http://172.17.0.1:10811
+    command: ["node", "--env-file=.env", "scripts/scheduler.ts", "work"]
+    depends_on:
+      - app
+    restart: unless-stopped
+    volumes:
+      - workplace-data:/app/data
+
+  caddy:
+    image: caddy:2-alpine
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  workplace-data:
+  workplace-files:
+  caddy-data:
+  caddy-config:

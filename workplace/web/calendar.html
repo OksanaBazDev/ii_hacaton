@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Календарь</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--card:#121c2e;--line:#26364f;--text:#e8eefc;--muted:#8da2c0;--accent:#6ea8fe;--accent2:#1d3354}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,Segoe UI,Arial,sans-serif}
+.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 18px;border-bottom:1px solid var(--line)}
+.bar h1{font-size:20px;margin:0;min-width:190px}.bar .sp{flex:1}
+button{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:9px;padding:7px 11px;cursor:pointer;font:inherit}
+button:hover{border-color:var(--accent)}button.on{border-color:var(--accent);background:var(--accent2)}
+.weekdays,.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.weekdays{padding:0 18px;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+.weekdays div{padding:8px 6px;text-align:center}
+.grid{padding:0 18px 18px;gap:1px;background:var(--line)}
+.cell{background:var(--card);min-height:118px;padding:7px 8px;overflow:hidden}
+.cell.other{opacity:.45}.cell.today{box-shadow:inset 0 0 0 1px var(--accent)}
+.dnum{font-size:12px;color:var(--muted);margin-bottom:5px}.cell.today .dnum{color:var(--accent);font-weight:700}
+.chip{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--text);padding:2px 0;font:inherit;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip b{color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}
+.more{color:var(--muted);font-size:12px;padding:2px 0}
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1px;background:var(--line);margin:0 18px 18px;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.wday{background:var(--card);min-height:260px;padding:9px 8px}
+.wday h3{font-size:12px;color:var(--muted);font-weight:500;margin:0 0 8px}.wday.today h3{color:var(--accent)}
+.wevent{border-left:2px solid var(--accent);padding:4px 0 6px 7px;margin-bottom:8px;cursor:pointer}
+.wevent .t{color:var(--accent);font-size:12px}.wevent .s{font-weight:600;font-size:13px}.wevent .m{color:var(--muted);font-size:11px;margin-top:2px}
+.detail{margin:0 18px 18px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.detail h3{margin:0 0 6px;font-size:16px}.detail .meta{color:var(--muted);white-space:pre-line}.detail a{color:var(--accent)}
+.empty{color:var(--muted);padding:20px;text-align:center}
+</style>
+</head>
+<body>
+<div class="bar">
+  <h1 id="range">Ноябрь 2026</h1>
+  <button id="prev" title="Назад">←</button>
+  <button id="today">Сегодня</button>
+  <button id="next" title="Вперёд">→</button>
+  <span class="sp"></span>
+  <button id="v-week">Неделя</button>
+  <button id="v-month" class="on">Месяц</button>
+</div>
+<div id="content"></div>
+<div id="detail"></div>
+<script>
+const ORIGIN = location.origin
+const TENANT = 'work'
+const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь']
+const WD = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс']
+const state = { view: 'week', anchor: new Date(2026, 10, 28), events: [] }
+const $ = (id) => document.getElementById(id)
+const pad = (n) => String(n).padStart(2, '0')
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`
+const local = (iso) => {
+  const d = new Date(iso)
+  return new Date(d.getTime() + 3*3600_000)
+}
+const dayKey = (iso) => { const d = local(iso); return ymd(d) }
+const hhmm = (iso) => { const d = local(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}` }
+const startOfWeek = (d) => { const x = new Date(d); const w = (x.getDay()+6)%7; x.setDate(x.getDate()-w); x.setHours(0,0,0,0); return x }
+const addDays = (d,n) => { const x = new Date(d); x.setDate(x.getDate()+n); return x }
+const sameDay = (a,b) => a.getFullYear()===b.getFullYear() && a.getMonth()===b.getMonth() && a.getDate()===b.getDate()
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+
+async function load() {
+  const {from,to} = range()
+  const url = `${ORIGIN}/api/calendar/events?tenant=${TENANT}&from=${ymd(from)}&to=${ymd(to)}`
+  const r = await fetch(url, { credentials: 'same-origin' })
+  const data = await r.json()
+  if (!Array.isArray(data)) throw new Error(data.error || 'не удалось загрузить события')
+  state.events = data
+  draw()
+}
+function range() {
+  if (state.view === 'month') {
+    const first = new Date(state.anchor.getFullYear(), state.anchor.getMonth(), 1)
+    const last = new Date(state.anchor.getFullYear(), state.anchor.getMonth()+1, 0)
+    return { from: startOfWeek(first), to: addDays(startOfWeek(last), 7) }
+  }
+  const start = startOfWeek(state.anchor)
+  return { from: start, to: addDays(start, 7) }
+}
+function draw() {
+  const {from,to} = range()
+  $('range').textContent = state.view === 'month'
+    ? `${MONTHS[state.anchor.getMonth()]} ${state.anchor.getFullYear()}`
+    : `${pad(from.getDate())}.${pad(from.getMonth()+1)} – ${pad(to.getDate()-1)}.${pad(to.getMonth()+1)}.${to.getFullYear()}`
+  $('v-week').className = state.view === 'week' ? 'on' : ''
+  $('v-month').className = state.view === 'month' ? 'on' : ''
+  if (state.view === 'month') drawMonth(); else drawWeek()
+}
+function drawMonth() {
+  const first = new Date(state.anchor.getFullYear(), state.anchor.getMonth(), 1)
+  const start = startOfWeek(first)
+  const today = new Date()
+  let html = '<div class="weekdays">' + WD.map(d => `<div>${d}</div>`).join('') + '</div><div class="grid">'
+  for (let i=0;i<42;i++) {
+    const d = addDays(start, i)
+    const key = ymd(d)
+    const evs = state.events.filter(e => dayKey(e.start_at) === key).sort((a,b)=>a.start_at.localeCompare(b.start_at))
+    const chips = evs.slice(0,3).map(e => { const idx = state.events.indexOf(e); return `<button class="chip" onclick="openEvent(${idx})"><b>${hhmm(e.start_at)}</b> ${esc(e.summary)}</button>` }).join('')
+    const more = evs.length > 3 ? `<div class="more">+${evs.length-3} ещё</div>` : ''
+    html += `<div class="cell ${d.getMonth()!==state.anchor.getMonth()?'other':''} ${sameDay(d,today)?'today':''}"><div class="dnum">${d.getDate()}</div>${chips}${more}</div>`
+  }
+  html += '</div>'
+  $('content').innerHTML = html
+}
+function drawWeek() {
+  const start = startOfWeek(state.anchor)
+  const today = new Date()
+  let html = '<div class="weekdays">' + WD.map((d,i) => `<div>${d} ${pad(addDays(start,i).getDate())}</div>`).join('') + '</div><div class="week">'
+  for (let i=0;i<7;i++) {
+    const d = addDays(start,i); const key = ymd(d)
+    const evs = state.events.filter(e => dayKey(e.start_at) === key).sort((a,b)=>a.start_at.localeCompare(b.start_at))
+    const items = evs.map(e => { const idx = state.events.indexOf(e); return `<div class="wevent" onclick="openEvent(${idx})"><div class="t">${hhmm(e.start_at)}–${hhmm(e.end_at)}</div><div class="s">${esc(e.summary)}</div><div class="m">${esc((e.attendees||'').split(',')[0]||'')}</div></div>` }).join('')
+    html += `<div class="wday ${sameDay(d,today)?'today':''}"><h3>${esc(d.toLocaleDateString('ru-RU',{weekday:'long'}))}</h3>${items||'<div class="empty">нет встреч</div>'}</div>`
+  }
+  html += '</div>'
+  $('content').innerHTML = html
+}
+window.openEvent = (idx) => {
+  const e = state.events[Number(idx)]
+  if (!e) return
+  const d = local(e.start_at)
+  $('detail').innerHTML = `<div class="detail"><h3>${esc(e.summary)}</h3><div class="meta">${esc(d.toLocaleDateString('ru-RU',{weekday:'long',day:'2-digit',month:'long'}))} · ${hhmm(e.start_at)}–${hhmm(e.end_at)}</div>
+    <div class="meta" style="margin-top:8px">${esc(e.description || '')}</div>
+    ${e.attendees ? `<div class="meta">Участники: ${esc(e.attendees)}</div>` : ''}
+    ${e.link ? `<div class="meta"><a href="${esc(e.link)}" target="_blank" rel="noopener">Комната Dion</a></div>` : ''}
+  </div>`
+  $('detail').scrollIntoView({behavior:'smooth', block:'nearest'})
+}
+$('prev').onclick = () => { state.anchor = state.view === 'month' ? new Date(state.anchor.getFullYear(), state.anchor.getMonth()-1, 1) : addDays(state.anchor,-7); load() }
+$('next').onclick = () => { state.anchor = state.view === 'month' ? new Date(state.anchor.getFullYear(), state.anchor.getMonth()+1, 1) : addDays(state.anchor,7); load() }
+$('today').onclick = () => { state.anchor = new Date(2026, 10, 28); load() }
+$('v-week').onclick = () => { state.view = 'week'; load() }
+$('v-month').onclick = () => { state.view = 'month'; load() }
+load().catch(e => { $('content').innerHTML = `<div class="detail">Ошибка календаря: ${esc(e.message)}</div>` })
+</script>
+</body>
+</html>

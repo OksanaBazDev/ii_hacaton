@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1780" height="680" viewBox="0 0 1780 680">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrL" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/>
+    </marker>
+    <style>.t{font-family:"Segoe UI",Arial,sans-serif;fill:#0f172a}</style>
+  </defs>
+  <rect width="1780" height="680" fill="#ffffff"/>
+  <text x="40" y="52" class="t" font-size="28" font-weight="700">Приём задачи-информации</text>
+  <text x="40" y="80" class="t" font-size="14" fill="#64748b">Входной сигнал → коннектор → разбор → утверждение человеком → база знаний и автоматизации</text>
+  <g>
+    <rect x="30" y="170" width="230" height="150" rx="12" fill="#eef2ff" stroke="#6366f1" stroke-width="2"/>
+    <text x="48" y="204" font-size="16" font-weight="600" fill="#0f172a">Входной канал</text>
+    <text x="48" y="232" font-size="13" fill="#475569">звонок / расшифровка</text><text x="48" y="251" font-size="13" fill="#475569">почта</text><text x="48" y="270" font-size="13" fill="#475569">Telegram</text><text x="48" y="289" font-size="13" fill="#475569">голосовое боту</text><text x="48" y="308" font-size="13" fill="#475569">Jira / ручной ввод</text>
+  </g>
+<g>
+    <rect x="310" y="185" width="180" height="120" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+    <text x="328" y="219" font-size="16" font-weight="600" fill="#0f172a">Коннектор</text>
+    <text x="328" y="247" font-size="13" fill="#475569">входящий канал</text><text x="328" y="266" font-size="13" fill="#475569">формат → сигнал</text>
+  </g>
+<g>
+    <rect x="540" y="155" width="300" height="180" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+    <text x="558" y="189" font-size="16" font-weight="600" fill="#0f172a">Система разбора</text>
+    <text x="558" y="217" font-size="13" fill="#475569">факты (в т.ч. деньги)</text><text x="558" y="236" font-size="13" fill="#475569">черновики задач</text><text x="558" y="255" font-size="13" fill="#475569">решения</text><text x="558" y="274" font-size="13" fill="#475569">обещания</text><text x="558" y="293" font-size="13" fill="#475569">люди · встречи</text>
+  </g>
+<g>
+    <rect x="890" y="185" width="230" height="120" rx="12" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+    <text x="908" y="219" font-size="16" font-weight="600" fill="#0f172a">Ожидание</text>
+    <text x="908" y="247" font-size="13" fill="#475569">подтверждения</text><text x="908" y="266" font-size="13" fill="#475569">человеком</text>
+  </g>
+<g>
+    <rect x="1170" y="185" width="230" height="120" rx="12" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+    <text x="1188" y="219" font-size="16" font-weight="600" fill="#0f172a">Правки</text>
+    <text x="1188" y="247" font-size="13" fill="#475569">и утверждение</text><text x="1188" y="266" font-size="13" fill="#475569">чатик с агентом</text>
+  </g>
+<g>
+    <rect x="1450" y="165" width="300" height="160" rx="12" fill="#f8fafc" stroke="#0f172a" stroke-width="2"/>
+    <text x="1468" y="199" font-size="16" font-weight="600" fill="#0f172a">База знаний</text>
+    <text x="1468" y="227" font-size="13" fill="#475569">факты · люди · задачи</text><text x="1468" y="246" font-size="13" fill="#475569">решения · обещания</text><text x="1468" y="265" font-size="13" fill="#475569">проекты · организации</text>
+  </g>
+<g>
+    <rect x="1170" y="380" width="230" height="120" rx="12" fill="#fff7ed" stroke="#f97316" stroke-width="2"/>
+    <text x="1188" y="414" font-size="16" font-weight="600" fill="#0f172a">Автоматизация</text>
+    <text x="1188" y="442" font-size="13" fill="#475569">календарь «возможно»</text><text x="1188" y="461" font-size="13" fill="#475569">публикация в Jira</text><text x="1188" y="480" font-size="13" fill="#475569">удаление отклонённого</text>
+  </g>
+<g>
+    <rect x="540" y="560" width="560" height="84" rx="12" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2"/>
+    <text x="558" y="594" font-size="16" font-weight="600" fill="#0f172a">Трассировка и телеметрия</text>
+    <text x="558" y="622" font-size="13" fill="#475569">кто, когда, что правил и утверждал — со всех компонентов</text>
+  </g>
+<g>
+    <rect x="1170" y="560" width="300" height="84" rx="12" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2"/>
+    <text x="1188" y="594" font-size="16" font-weight="600" fill="#0f172a">Система анализа</text>
+    <text x="1188" y="622" font-size="13" fill="#475569">предлагает автоматизировать правила</text>
+  </g>
+  <path d="M260,245 L306,245" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M490,245 L536,245" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M840,245 L886,245" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M1120,245 L1166,245" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M1400,245 L1446,245" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M710,155 L710,100 L1600,100 L1600,161" fill="none" stroke="#475569" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arr)" marker-start="url(#arrL)"/><text x="1080" y="92" font-size="12" fill="#64748b">контекст базы знаний</text>
+<path d="M1005,305 L1005,340 L1285,340 L1285,376" fill="none" stroke="#475569" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arr)"/><text x="1012" y="334" font-size="12" fill="#64748b">до утверждения (черновики)</text>
+<path d="M1400,305 L1400,340 L1285,340 L1285,376" fill="none" stroke="#475569" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arr)"/>
+<path d="M1400,440 L1610,440 L1610,329" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M1005,305 L1005,520 L820,520 L820,556" fill="none" stroke="#475569" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arr)"/>
+<path d="M1285,305 L1285,520 L1000,520 L1000,556" fill="none" stroke="#475569" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arr)"/>
+<path d="M1400,440 L1400,520 L1100,520 L1100,556" fill="none" stroke="#475569" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arr)"/>
+<path d="M1100,602 L1166,602" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+</svg>

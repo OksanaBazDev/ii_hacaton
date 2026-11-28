@@ -1,0 +1,4 @@
+﻿[
+  { "match": "ivan-kotelnikov", "tenant": "develonica", "project": "dev-sdls" },
+  { "match": "orchestrator", "tenant": "alfa", "project": "alfa-orchestrator" }
+]

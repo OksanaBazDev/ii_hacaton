@@ -1,0 +1,1082 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>workplace · агент</title>
+<style>
+  :root { --bg:#0b1020; --panel:#121a2e; --line:#22304d; --text:#e6ecff; --muted:#93a1c2; --acc:#7aa2ff; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 "Segoe UI",Arial,sans-serif; }
+  header { display:flex; gap:10px; align-items:center; padding:14px 18px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; }
+  header h1 { font-size:16px; margin:0 8px 0 0; letter-spacing:.4px; }
+  header a { color:var(--muted); text-decoration:none; }
+  header a:hover { color:var(--text); }
+  select, input, button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 9px; font:inherit; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  .tabs { display:flex; gap:6px; padding:10px 18px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  .tabs button.active { border-color:var(--acc); color:var(--acc); }
+  main { padding:18px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; }
+  .pill { display:inline-block; padding:1px 7px; border-radius:999px; background:#1b2742; color:var(--muted); font-size:12px; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  .row { display:flex; gap:10px; align-items:center; margin-bottom:12px; flex-wrap:wrap; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:14px; }
+  pre { white-space:pre-wrap; background:#0d1425; border:1px solid var(--line); border-radius:8px; padding:10px; max-height:280px; overflow:auto; font-size:12px; }
+  .muted { color:var(--muted); }
+  .kanban { display:grid; grid-template-columns:repeat(4, minmax(220px,1fr)); gap:10px; margin-top:10px; }
+  .col { background:#0e1526; border:1px dashed var(--line); border-radius:10px; padding:8px; min-height:160px; }
+  .col.over { border-color:var(--acc); background:#101a30; }
+  .colhead { color:var(--muted); font-size:12px; margin-bottom:8px; display:flex; justify-content:space-between; }
+  .kcard { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px; margin-bottom:8px; cursor:grab; }
+  .kcard:active { cursor:grabbing; }
+  .ktitle { font-size:13px; margin-bottom:6px; }
+  .kmeta { display:flex; gap:4px; flex-wrap:wrap; }
+  @media (max-width: 900px) { .kanban { grid-template-columns:1fr 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>агент</h1>
+  <select id="tenant"></select>
+  <button id="refresh">обновить</button>
+  <button id="abell" title="напоминания включены">🔔</button>
+  <a href="/" style="margin-left:auto">← к базе</a>
+</header>
+<div class="tabs">
+  <button data-t="tasks" class="active">Задачи</button>
+  <button data-t="queue">Очередь агента</button>
+  <button data-t="drafts">Черновики</button>
+  <button data-t="hooks">Хуки</button>
+  <button data-t="triage">Триаж</button>
+  <button data-t="rules">Правила триажа</button>
+  <button data-t="learning">Обучение</button>
+  <button data-t="avatar">Аватар</button>
+  <button data-t="telemetry">Телеметрия</button>
+  <button data-t="tenants">Тенанты</button>
+  <button data-t="integrations">Интеграции</button>
+  <button data-t="protocols">Протоколы</button>
+  <button data-t="outbox">Письма</button>
+  <button data-t="calendar">Календарь</button>
+  <button data-t="bot">Бот</button>
+  <button data-t="scheduler">Расписание</button>
+</div>
+<div id="crumbs" class="muted" style="margin:10px 18px 0"></div>
+<main id="view"></main>
+<dialog id="protocol-steps">
+  <div class="card" style="width:720px; max-width:94vw">
+    <div class="row"><strong>Дальнейшие шаги</strong><span class="muted" id="ps-title"></span><span style="flex:1"></span><button onclick="document.getElementById('protocol-steps').close()">×</button></div>
+    <div id="ps-content">загрузка…</div>
+  </div>
+</dialog>
+<dialog id="task-plan">
+  <div class="card" style="width:760px; max-width:94vw">
+    <div class="row"><strong>План задачи</strong><span class="muted" id="tp-title"></span><span style="flex:1"></span><button onclick="document.getElementById('task-plan').close()">×</button></div>
+    <div id="tp-content" class="muted">загрузка…</div>
+    <div class="row" style="margin-top:10px"><textarea id="tp-steps" rows="4" style="width:100%" placeholder="шаги, по одному в строке"></textarea></div>
+    <div class="row"><button onclick="savePlanEdits()">сохранить правки плана</button><span class="muted">правки запоминаются</span></div>
+    <div class="row" style="margin-top:10px; flex-wrap:wrap">
+      <input id="tp-assignee" placeholder="кому делегировать" size="24">
+      <select id="tp-executor"><option value="human">человек</option><option value="agent">агент</option></select>
+      <input id="tp-due" placeholder="срок 2026-12-01" size="14">
+      <button onclick="delegateFromPlan()">делегировать</button>
+    </div>
+  </div>
+</dialog>
+<dialog id="leader-profile">
+  <div class="card" style="width:760px; max-width:94vw">
+    <div class="row"><strong>Профиль руководителя</strong><span class="muted" id="p-tenant"></span><span style="flex:1"></span><button onclick="document.getElementById('leader-profile').close()">×</button></div>
+    <div class="row"><span class="muted">файл</span><input id="p-path" style="flex:1"></div>
+    <textarea id="p-yaml" rows="20" style="width:100%; font-family:ui-monospace,Consolas,monospace; font-size:12px"></textarea>
+    <div class="row"><button onclick="saveProfile()">сохранить</button><span class="muted" id="p-status"></span></div>
+  </div>
+</dialog>
+<dialog id="hedit">
+  <div class="card" style="width:640px; max-width:90vw">
+    <div class="row"><strong>Правка хука</strong><span style="flex:1"></span><button onclick="document.getElementById('hedit').close()">×</button></div>
+    <div class="row"><input id="h-edit-id" readonly size="24"><input id="h-edit-name" placeholder="название" style="flex:1"></div>
+    <div class="row"><span class="muted">when</span><input id="h-edit-when" style="flex:1"></div>
+    <div class="row"><span class="muted">then</span><input id="h-edit-then" style="flex:1"></div>
+    <div class="row" style="margin-top:10px"><button onclick="saveHookEdit()">сохранить</button><span class="muted">JSON условия и действия</span></div>
+  </div>
+</dialog>
+<dialog id="pedit">
+  <div class="card" style="width:760px; max-width:90vw">
+    <div class="row"><strong>Правка протокола</strong><span style="flex:1"></span><button onclick="document.getElementById('pedit').close()">×</button></div>
+    <div class="row"><input id="pe-summary" placeholder="саммари" style="flex:1" /></div>
+    <textarea id="pe-payload" rows="14" style="width:100%; background:#101728; color:#e6ecff; border:1px solid #26324c; border-radius:8px; padding:8px; font-family:ui-monospace,Consolas,monospace; font-size:12px"></textarea>
+    <div class="row" style="margin-top:10px"><button onclick="saveProtocolEdit()">сохранить</button><span class="muted">payload — JSON протокола</span></div>
+  </div>
+</dialog>
+<script>
+if (location.href.includes('@')) { try { const u = new URL(location.href); u.username = ''; u.password = ''; history.replaceState({}, '', u.pathname + u.search + u.hash) } catch (e) {} }
+
+const $ = (s) => document.querySelector(s)
+const view = $('#view')
+let tab = 'tasks'
+let tenant = localStorage.getItem('tenant') || 'develonica'
+let taskView = new URLSearchParams(location.search).get('view') || localStorage.getItem('taskView') || 'kanban'
+let currentProtocol = ''
+let calendarDate = new URLSearchParams(location.search).get('date') || new Date().toISOString().slice(0, 10)
+let telemetryType = ''
+let telemetryScope = 'tenant'
+function setTaskView(v) { taskView = v; localStorage.setItem('taskView', v); render() }
+
+const api = (path, opts) => fetch(path + (path.includes('?') ? '&' : '?') + 'tenant=' + encodeURIComponent(tenant), opts).then(r => r.json())
+const esc = (s) => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))
+const pill = (s) => `<span class="pill">${esc(s)}</span>`
+
+async function loadTenants() {
+  const list = await (await fetch('/api/tenants')).json()
+  $('#tenant').innerHTML = list.map(t => `<option value="${esc(t.id)}" ${t.id===tenant?'selected':''}>${esc(t.name)}</option>`).join('')
+  if (!list.some(t => t.id === tenant) && list[0]) tenant = list[0].id
+  $('#tenant').value = tenant
+}
+
+async function render() {
+  const activeTab = document.querySelector('.tabs button.active')?.textContent?.trim() ?? 'админка'
+  const crumbs = document.getElementById('crumbs')
+  if (crumbs) crumbs.innerHTML = `<a href="/">база</a> → админка → ${esc(activeTab)}`
+  if (tab === 'tasks') {
+    const rows = await api('/api/agent/tasks')
+    const toggle = `<div class="row"><button class="${taskView==='kanban'?'active':''}" onclick="setTaskView('kanban')">Канбан</button><button class="${taskView==='list'?'active':''}" onclick="setTaskView('list')">Список</button><button onclick="pullJiraUI()">обновить из Jira</button><span class="muted">${rows.length} задач</span></div>`
+    if (taskView === 'kanban') {
+      const cols = [
+        { id: 'todo', title: 'К выполнению', match: ['todo', 'open', 'inbox'] },
+        { id: 'in_progress', title: 'В работе', match: ['in_progress'] },
+        { id: 'review', title: 'На проверке', match: ['review'] },
+        { id: 'done', title: 'Готово', match: ['done', 'cancelled'] },
+      ]
+      view.innerHTML = `<div class="card">${toggle}<div class="kanban">${cols.map(c => `<div class="col" data-status="${c.id}">
+        <div class="colhead">${c.title} <span class="pill">${rows.filter(r => c.match.includes(r.status)).length}</span></div>
+        ${rows.filter(r => c.match.includes(r.status)).map(r => `<div class="kcard" draggable="true" data-id="${esc(r.id)}">
+          <div class="ktitle">${esc(r.title)}</div>
+          <div class="kmeta">${pill(r.kind)} ${pill(r.executor)}${r.agent_state ? ' ' + pill(r.agent_state) : ''}
+            <button onclick="event.stopPropagation();openTaskPlan('${esc(r.id)}')">план</button></div>
+        </div>`).join('')}
+      </div>`).join('')}</div></div>`
+      bindKanban()
+    } else {
+      view.innerHTML = `<div class="card">${toggle}<table><tr><th>Задача</th><th>Вид</th><th>Исполнитель</th><th>Статус</th><th>Агент</th><th></th></tr>
+      ${rows.map(r => `<tr><td>${esc(r.title)}</td><td>${pill(r.kind)}</td><td>${pill(r.executor)}</td><td>${pill(r.status)}</td><td>${pill(r.agent_state || '—')}</td>
+      <td><button onclick="openTaskPlan('${r.id}')">план</button>${r.executor==='agent' && ['todo','inbox'].includes(r.status) ? `<button onclick="runAgent('${r.id}')">запустить</button>` : ''}</td></tr>`).join('')}</table></div>`
+    }
+  }
+  if (tab === 'queue') {
+    const rows = await api('/api/agent/queue')
+    const runs = await api('/api/agent/runs')
+    view.innerHTML = `<div class="card"><h3>Очередь</h3>${rows.length ? rows.map(r => `<div class="row">${pill(r.priority)} <b>${esc(r.title)}</b> <span class="muted">${esc(r.status ?? '')}${r.agent_state ? ' · ' + esc(r.agent_state) : ''}</span> <button onclick="runAgent('${r.id}', this)">запустить</button> <button onclick="cancelAgent('${r.id}')">×</button></div>`).join('') : '<div class="muted">пусто</div>'}</div>
+      <div class="card"><h3>Последние запуски</h3><table><tr><th>задача</th><th>состояние</th><th>начало</th><th>конец</th></tr>
+      ${runs.map((r) => `<tr><td>${esc(r.title)}</td><td>${pill(r.state)}</td><td class="muted">${esc(r.startedAt)}</td><td class="muted">${esc(r.finishedAt ?? '—')}</td><td><button onclick="retryAgent('${r.taskId}', this)">повторить</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">пока нет запусков</td></tr>'}</table></div>`
+  }
+  if (tab === 'drafts') {
+    const rows = await api('/api/agent/drafts')
+    view.innerHTML = rows.map(r => `<div class="card"><div class="row"><span class="${r.state==='failed'?'bad':'ok'}">${esc(r.state)}</span> <b>${esc(r.title)}</b> <span class="muted">${esc(r.started_at)}</span></div>
+      <pre>${esc(r.error || r.draft || '')}</pre></div>`).join('') || '<div class="muted">черновиков нет</div>'
+  }
+  if (tab === 'triage') {
+    const rows = await api('/api/triage/list')
+    view.innerHTML = `<div class="card"><div class="row">
+        <button onclick="fetchMailUI()">забрать почту</button>
+        <button onclick="triageNowUI()">разобрать 3 письма</button>
+        <span class="muted">правка решения = обучение агента</span></div>
+      <div class="row" style="margin:10px 0"><input id="manual-text" placeholder="ручной сигнал: письмо, мысль, звонок" style="flex:1">
+        <button onclick="addManualSignal()">добавить сигнал</button></div>
+      <table><tr><th>письмо</th><th>сейчас</th><th>причина</th><th>исправить на</th></tr>
+      ${rows.map(r => `<tr><td>${esc(r.subject)}</td><td>${pill(r.action)}</td><td class="muted">${esc((r.reason||'').slice(0,120))}</td>
+      <td><select id="ov-${esc(r.id)}">
+        <option value="спросить_руководителя">спросить руководителя</option>
+        <option value="делегировать">делегировать</option>
+        <option value="авто">авто</option>
+        <option value="в_сводку">в сводку</option>
+        <option value="игнорировать">игнорировать</option>
+      </select> <button onclick="overrideTriage('${esc(r.id)}')">сохранить</button></td></tr>`).join('')}</table></div>`
+  }
+  if (tab === 'hooks') {
+    const rows = await api('/api/hooks')
+    view.innerHTML = `<div class="card"><div class="row"><button onclick="seedHooks()">поставить базовые</button></div>
+      <div class="row">
+        <input id="h-id" placeholder="id" size="12">
+        <input id="h-name" placeholder="название" size="18">
+        <select id="h-kind"><option value="">любой вид</option><option value="own">own</option><option value="meeting">meeting</option><option value="control">control</option></select>
+        <select id="h-executor"><option value="">любой исполнитель</option><option value="human">human</option><option value="agent">agent</option></select>
+        <select id="h-status"><option value="">статус не менять</option><option value="review">review</option><option value="in_progress">in_progress</option><option value="done">done</option></select>
+        <label class="muted"><input type="checkbox" id="h-approval"> требует подтверждения</label>
+        <button onclick="addHookUI()">добавить</button>
+      </div>
+      <table><tr><th>id</th><th>когда</th><th>тогда</th><th>вкл</th></tr>
+      ${rows.map(h => `<tr><td>${esc(h.id)}<div class="muted">${esc(h.name)}</div></td><td><code>${esc(JSON.stringify(h.when))}</code></td><td><code>${esc(JSON.stringify(h.then))}</code></td>
+      <td>${h.enabled?'да':'нет'} <button onclick="toggleHook('${esc(h.id)}',${h.enabled ? 0 : 1})">${h.enabled ? 'выключить' : 'включить'}</button>
+      <button onclick="editHook('${esc(h.id)}')">править</button>
+      <button onclick="deleteHook('${esc(h.id)}')">×</button></td></tr>`).join('')}</table></div>`
+  }
+  if (tab === 'rules') {
+    const data = await api('/api/triage/rules')
+    const autonomy = await api('/api/triage/autonomy')
+    const actions = ['авто', 'в_сводку', 'делегировать', 'спросить_руководителя', 'игнорировать']
+    view.innerHTML = `<div class="card"><div class="row"><h3>Правила триажа</h3><span class="muted">срабатывают до модели: совпало слово — действие принудительное</span></div>
+      <table><thead><tr><th>название</th><th>слова через запятую</th><th>действие</th><th>вкл</th><th></th></tr></thead><tbody id="rules-body">
+      ${data.rules.map((r) => `<tr>
+        <td><input class="r-title" value="${esc(r.title)}" size="16"></td>
+        <td><input class="r-keywords" value="${esc(r.keywords.join(', '))}" size="34"></td>
+        <td><select class="r-action">${actions.map((a) => `<option value="${a}" ${a === r.action ? 'selected' : ''}>${a}</option>`).join('')}</select></td>
+        <td><input type="checkbox" class="r-enabled" ${r.enabled ? 'checked' : ''}></td>
+        <td><button onclick="moveRule(this,-1)">↑</button><button onclick="moveRule(this,1)">↓</button></td>
+        <td><button onclick="this.closest('tr').remove()">×</button></td></tr>`).join('')}
+      </tbody></table>
+      <div class="row" style="margin-top:10px"><button onclick="addRuleRow()">добавить правило</button><button onclick="saveTriageRulesUI()">сохранить</button></div>
+      <div class="row" style="margin-top:16px; flex-wrap:wrap">
+        <input id="tr-subject" placeholder="тема письма" style="flex:1; min-width:200px">
+        <input id="tr-text" placeholder="текст письма" style="flex:2; min-width:240px">
+        <button onclick="testTriageRule()">проверить</button></div>
+      <pre id="tr-result" class="muted"></pre>
+      <div class="card" style="margin-top:14px"><div class="row"><label><input type="checkbox" id="au-enabled" ${autonomy.enabled ? 'checked' : ''}> модель может применять сама</label></div>
+        <div class="row" style="flex-wrap:wrap; margin-top:8px">${['авто', 'в_сводку', 'игнорировать', 'делегировать', 'спросить_руководителя'].map((a) => `<label><input type="checkbox" class="au-action" value="${a}" ${autonomy.allowed.includes(a) ? 'checked' : ''}> ${a}</label>`).join(' ')}</div>
+        <div class="row" style="margin-top:8px"><button onclick="saveAutonomyUI()">сохранить порог</button><span class="muted">чувствительные решения всегда требуют утверждения</span></div></div></div>`
+  }
+  if (tab === 'avatar') {
+    const s = await api('/api/avatar/status')
+    view.innerHTML = `<div class="card"><div class="row"><h3>Говорящий аватар</h3>
+        <span class="pill" id="av-status">${s.running ? 'запущен' : 'остановлен'}</span>
+        <span style="flex:1"></span>
+        <button onclick="avatarStart()">запустить</button>
+        <button onclick="avatarStop()">остановить</button></div>
+      <div class="muted">голос: ${esc(s.voice ?? '—')} · рендерер: ${esc(s.renderer ?? '—')} · фото: ${s.photoReady ? 'готово' : 'нет'}</div>
+      <div class="row" style="margin:12px 0"><textarea id="av-text" rows="3" style="width:100%" placeholder="что сказать">Проверка связи. Аватар готов к работе.</textarea></div>
+      <div class="row"><button onclick="avatarSay()">сказать</button>
+        <a href="${esc(s.streamUrl)}" target="_blank">поток для OBS</a>
+        <a href="http://127.0.0.1:8770/" target="_blank">панель аватара</a></div>
+      <div class="row" style="margin:16px 0 8px"><strong>спросить по базе знаний</strong><span class="muted">тенант: ${esc(tenant)}</span></div>
+      <div class="row"><input id="av-project" placeholder="проект (id, необязательно)" style="min-width:240px">
+        <textarea id="av-question" rows="2" style="flex:1" placeholder="например: что решили по календарю?"></textarea></div>
+      <div class="row"><button onclick="avatarAsk()">спросить</button><span class="muted" id="av-answer"></span></div>
+      <div class="row" style="margin-top:14px"><button onclick="avatarListenStart()">слушать встречу</button>
+        <button onclick="avatarListenStop()">стоп</button>
+        <span class="muted" id="av-listen">слушатель: ${await api('/api/avatar/listen/status').then((r) => (r.running ? 'работает' : 'остановлен')).catch(() => '—')}</span></div>
+      <div class="muted" style="margin-top:10px">OBS: источник «Браузер» с этим URL (1280×720), аудио через OBS, затем виртуальная камера в Zoom.</div></div>`
+  }
+  if (tab === 'learning') {
+    const rows = await api('/api/learning/corrections')
+    const instr = await api('/api/learning/instructions')
+    const rules = await api('/api/learning/rules').catch(() => [])
+    view.innerHTML = `<div class="card"><div class="row"><h3>Чему научился</h3><span class="muted">правки решений, которые подмешиваются в промпт</span>
+      <span style="flex:1"></span><button onclick="resetLearning()">сбросить</button></div>
+      <table><tr><th>когда</th><th>вид</th><th>было</th><th>стало</th><th>заметка</th></tr>
+      ${rows.map((c) => `<tr><td class="muted">${esc(c.created_at)}</td><td>${esc(c.kind)}</td><td>${esc(c.before)}</td><td>${esc(c.after)}</td><td class="muted">${esc(c.note ?? '')}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">пока пусто</td></tr>'}</table></div>
+      <div class="card"><div class="row"><h3>Постоянные указания</h3><span class="muted">из Telegram, голосом или текстом; учитываются в триаже, протоколе, плане и ответах аватара</span></div>
+      <div class="row" style="margin:8px 0"><input id="instr-text" placeholder="например: задачи на Васю не назначать, он уволился — теперь Света" style="flex:1">
+        <button onclick="addInstructionUI()">запомнить</button></div>
+      <table><tr><th>когда</th><th>указание</th><th>источник</th><th></th></tr>
+      ${instr.map((i) => `<tr><td class="muted">${esc(i.created_at)}</td><td>${esc(i.text)}</td><td class="muted">${esc(i.source)}</td>
+        <td><button onclick="deleteInstructionUI('${esc(i.id)}')">удалить</button></td></tr>`).join('') || '<tr><td colspan="4" class="muted">пока пусто</td></tr>'}</table></div>
+      <div class="card"><div class="row"><h3>Правила по темам писем</h3><span class="muted">применяются до правил v2</span></div>
+      <table><tr><th>когда</th><th>тема письма</th><th>действие</th><th>автор</th></tr>
+      ${rules.map((r) => `<tr><td class="muted">${esc(r.created_at)}</td><td>${esc(r.subject)}</td><td>${pill(r.action)}</td><td class="muted">${esc(r.author || '—')}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">пока пусто</td></tr>'}</table></div>`
+  }
+  if (tab === 'telemetry') {
+    const params = new URLSearchParams({ limit: '100' })
+    if (telemetryType) params.set('type', telemetryType)
+    if (telemetryScope === 'all') params.set('scope', 'all')
+    const data = await api('/api/telemetry?' + params.toString())
+    view.innerHTML = `<div class="card"><div class="row">
+        <input id="tel-type" placeholder="тип события" value="${esc(telemetryType)}" size="24">
+        <select id="tel-scope"><option value="tenant" ${telemetryScope === 'tenant' ? 'selected' : ''}>этот тенант</option><option value="all" ${telemetryScope === 'all' ? 'selected' : ''}>все</option></select>
+        <button onclick="telemetryType=document.getElementById('tel-type').value;telemetryScope=document.getElementById('tel-scope').value;render()">фильтр</button></div>
+      ${data.counts.map(c => `<span class="pill">${esc(c.type)}: ${c.n}</span> `).join('')}</div>
+      <div class="card"><table><tr><th>когда</th><th>тип</th><th>сущность</th><th>актор</th><th>payload</th></tr>
+      ${data.events.map(e => `<tr><td class="muted">${esc(e.createdAt)}</td><td>${esc(e.type)}</td><td>${esc(e.entityType||'')} ${esc(e.entityId||'')}</td><td>${esc(e.actor)}</td><td><code>${esc((e.payload||'').slice(0,160))}</code></td></tr>`).join('')}</table></div>`
+  }
+  if (tab === 'tenants') {
+    const rows = await (await fetch('/api/tenants')).json()
+    view.innerHTML = `<div class="card"><table><tr><th>id</th><th>имя</th><th>чат</th><th>профиль</th></tr>
+      ${rows.map(t => `<tr><td>${esc(t.id)}</td><td>${esc(t.name)}</td><td>${esc(t.chatId||'—')}</td><td>${esc(t.profilePath||'—')}</td>
+      <td><button onclick="editProfile('${esc(t.id)}')">профиль</button>
+      <button onclick="deleteTenant('${esc(t.id)}')">удалить</button></td></tr>`).join('')}</table>
+      <div class="row" style="margin-top:12px"><input id="nid" placeholder="id" size="10"><input id="nname" placeholder="имя" size="18"><input id="nchat" placeholder="chat id" size="12"><input id="nprof" placeholder="профиль (profiles/x.yaml)" size="22"><button onclick="createTenant()">создать</button></div></div>`
+  }
+  if (tab === 'integrations') {
+    const rows = await api('/api/integrations')
+    view.innerHTML = `<div class="card"><div class="row"><button onclick="seedIntegrations()">заполнить базовые</button><span class="muted">привязки тенанта к Jira/Confluence/календарю</span></div>
+      <table><tr><th>вид</th><th>система</th><th>адрес</th><th>цель (проект/пространство)</th><th>вкл</th></tr>
+      ${rows.map(i => `<tr><td>${pill(i.kind)}</td><td>${esc(i.system)}</td><td class="muted">${esc(i.baseUrl)}</td><td>${esc(i.target || '—')}</td><td>${i.enabled ? 'да' : 'нет'}
+        <button onclick="toggleIntegration('${esc(i.kind)}','${esc(i.system)}',${i.enabled ? 0 : 1})">${i.enabled ? 'выключить' : 'включить'}</button>
+        <button onclick="deleteIntegration('${esc(i.kind)}','${esc(i.system)}')">×</button></td></tr>`).join('')}</table>
+      <div class="row" style="margin-top:12px">
+        <select id="i-kind"><option value="jira">jira</option><option value="confluence">confluence</option><option value="calendar">calendar</option><option value="mail">mail</option></select>
+        <input id="i-system" placeholder="система (develonica/alfa)" size="18">
+        <input id="i-base" placeholder="https://..." size="26">
+        <input id="i-target" placeholder="проект или пространство" size="14">
+        <button onclick="setIntegrationUI()">сохранить</button>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <input id="conf-q" placeholder="что искать в Confluence" style="flex:1" value="документация">
+        <button onclick="checkConfluence()">проверить Confluence</button>
+      </div>
+      <pre id="conf-out" class="muted" style="white-space:pre-wrap"></pre></div>`
+  }
+  if (tab === 'outbox') {
+    const rows = await api('/api/outbox')
+    view.innerHTML = `<div class="card"><div class="row"><h3>Новое письмо</h3></div>
+      <div class="row" style="margin-bottom:8px"><input id="ob-subject" placeholder="тема" style="flex:1"></div>
+      <div class="row" style="margin-bottom:8px"><textarea id="ob-text" rows="5" style="width:100%" placeholder="текст письма"></textarea></div>
+      <div class="row"><button onclick="composeOutbox()">создать черновик</button></div></div>
+      <div class="card"><table><tr><th>тема</th><th>статус</th><th>размер</th><th>создано</th><th></th></tr>
+      ${rows.map(o => `<tr><td>${esc(o.subject)}</td><td>${pill(o.status)}</td><td class="muted">${o.len}</td><td class="muted">${esc(o.created_at)}</td>
+      <td>${o.status === 'draft' ? `<button onclick="sendOutbox('${o.id}')">отправить</button>` : ''}</td></tr>`).join('')}</table></div>`
+  }
+  if (tab === 'protocols') {
+    const rows = await api('/api/protocols')
+    const auto = await api('/api/protocol/autosend')
+    view.innerHTML = `<div class="card"><div class="row"><h3>Протоколы</h3><span class="muted">после утверждения — задачи, письмо, встречи</span>
+      <span style="flex:1"></span><label class="muted"><input type="checkbox" id="proto-autosend" ${auto.enabled ? 'checked' : ''} onchange="saveProtocolAutosend()"> отправлять письмо в Outlook сразу</label></div>
+      <table><tr><th>встреча</th><th>статус</th><th>саммари</th><th>создан</th><th></th></tr>
+      ${rows.map(p => `<tr><td class="muted">${esc(p.meeting_id.slice(0,8))}</td><td>${pill(p.status)}</td><td>${esc(p.title || (p.summary||'').slice(0,140))}</td><td class="muted">${esc(p.created_at)}</td>
+      <td>${p.status === 'proposed' ? `<button onclick="sendProtocolToTg('${p.id}')">в Telegram</button><button onclick="approveProtocol('${p.id}')">утвердить</button>` : ''}
+      ${p.confluence_url ? `<a href="${esc(p.confluence_url)}" target="_blank" rel="noopener">Confluence</a>` : ''}
+      <button onclick="speakProtocol('${p.id}')">озвучить</button>
+      <button onclick="openProtocolSteps('${p.id}')">шаги</button>
+      <button onclick="editProtocol('${p.id}')">править</button>
+      <button onclick="regenerateProtocol('${p.id}')">перегенерировать</button>
+      <button onclick="deleteProtocol('${p.id}')">удалить</button>
+      ${p.status === 'approved' ? `<button onclick="sendFollowupsToTg('${p.id}')">вопросы сотрудникам</button><button onclick="showProtocolSummary('${p.id}')">сводка</button><button onclick="remindProtocol('${p.id}')">напомнить</button><button onclick="reopenProtocol('${p.id}')">вернуть</button>` : ''}</td></tr>`).join('')}</table></div>`
+  }
+  if (tab === 'bot') {
+    const s = await api('/api/bot/settings')
+    view.innerHTML = `<div class="card"><h3>Telegram-бот</h3>
+      <div class="muted">токен хранится в базе; после смены токена перезапустите бота</div>
+      <div class="row" style="margin:10px 0"><input id="bt-token" type="password" placeholder="${s.hasToken ? 'токен задан: ' + esc(s.tokenMasked) : 'токен не задан'}" style="flex:1" /></div>
+      <div class="row"><input id="bt-chat" value="${esc(s.chatId)}" placeholder="chat id" style="flex:1" />
+        <button onclick="saveBotSettings()">сохранить</button></div>
+      <div class="muted" style="margin-top:8px">источник токена: ${esc(s.source)}</div></div>`
+  }
+  if (tab === 'scheduler') {
+    const c = await api('/api/scheduler')
+    const dayNames = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+    view.innerHTML = `<div class="card"><h3>Расписание</h3>
+      <div class="muted">время в ${esc(c.tz)}; изменения подхватываются планировщиком на следующем тике</div>
+      <div class="row" style="margin:10px 0">
+        <label>утро <input id="s-morning" value="${esc(c.morning)}" size="6"></label>
+        <label>вечер <input id="s-evening" value="${esc(c.evening)}" size="6"></label>
+        <label>очередь <input id="s-queue" value="${esc(c.queue)}" size="6"></label>
+        <label>сроки <input id="s-deadlines" value="${esc(c.deadlines)}" size="6"></label>
+      </div>
+      <div class="row" style="margin:10px 0">${dayNames.map((d, i) => `<label><input type="checkbox" class="s-day" value="${i + 1}" ${c.workdays.includes(i + 1) ? 'checked' : ''}> ${d}</label>`).join(' ')}</div>
+      <button onclick="saveSchedulerUI()">сохранить</button>
+      <div class="row" style="margin-top:14px; flex-wrap:wrap">
+        ${['morning', 'evening', 'queue', 'deadlines'].map((job) => `<span class="muted">${job}: ${esc(c.lastRun?.[job] ?? 'не запускался')}</span> <button onclick="runSchedulerJob('${job}')">запустить</button>`).join(' ')}
+      </div></div>`
+  }
+  if (tab === 'calendar') {
+    const rows = await api('/api/calendar?date=' + calendarDate)
+    const invites = await api('/api/calendar/invites')
+    const autonomy = await api('/api/calendar/autonomy')
+    view.innerHTML = `<div class="card"><div class="row"><h3>${calendarDate}</h3>
+      <input type="date" id="cal-date" value="${calendarDate}" onchange="calendarDate=this.value;render()"></div>
+      <div class="row" style="margin:6px 0; flex-wrap:wrap">
+        ${['2026-11-23','2026-11-24','2026-11-25','2026-11-26','2026-11-27','2026-11-28'].map((d) => `<button onclick="calendarDate='${d}';render()" class="${d === calendarDate ? '' : 'muted'}">${d.slice(8,10)}.11</button>`).join(' ')}
+      </div>
+      <div class="row" style="margin:10px 0; flex-wrap:wrap">
+        <input id="cal-summary" placeholder="название встречи" style="flex:1; min-width:200px">
+        <input id="cal-start" placeholder="2026-12-01T15:00" size="18">
+        <input id="cal-end" placeholder="2026-12-01T15:30" size="18">
+        <button onclick="createCalendarEvent()">создать</button>
+        <button onclick="scanInvitesUI()">проверить приглашения</button></div>
+      ${rows.map(e => `<div class="row">${pill(new Date(e.start).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'})+'–'+new Date(e.end).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'}))} <b>${esc(e.summary)}</b> <span class="muted">${esc((e.categories||[]).join(', '))}</span></div>`).join('') || '<div class="muted">встреч нет</div>'}</div>
+      <div class="card"><div class="row"><h3>Приглашения</h3><span class="muted">решения по входящим встречам</span></div>
+      <div class="row" style="flex-wrap:wrap; margin-bottom:8px">
+        <label class="muted"><input type="checkbox" id="ca-enabled" ${autonomy.enabled ? 'checked' : ''}> автоответ</label>
+        <label class="muted"><input type="checkbox" id="ca-accept" ${autonomy.acceptFree ? 'checked' : ''}> принимать свободное время</label>
+        <label class="muted"><input type="checkbox" id="ca-propose" ${autonomy.proposeOnConflict ? 'checked' : ''}> предлагать при конфликте</label>
+        <button onclick="saveCalendarAutonomy()">сохранить автономность</button></div>
+      ${invites.map(i => `<div class="row" style="margin:8px 0; flex-wrap:wrap"><b>${esc(i.subject)}</b>
+        <span class="muted">${esc(i.author || '')}</span>
+        ${i.proposed_start ? `<span class="muted">вариант: ${esc(new Date(i.proposed_start).toLocaleString('ru-RU'))}</span>` : ''}
+        <span style="flex:1"></span>
+        <button onclick="respondInvite('${esc(i.id)}','accept',false)">принять</button>
+        <button onclick="respondInvite('${esc(i.id)}','decline',false)">отклонить</button>
+        ${i.proposed_start ? `<button onclick="respondInvite('${esc(i.id)}','decline',true)">предложить время</button>` : ''}
+      </div>`).join('') || '<div class="muted">приглашений нет</div>'}</div>`
+  }
+}
+
+function bindKanban() {
+  let dragged = null
+  document.querySelectorAll('.kcard').forEach(card => {
+    card.ondragstart = () => { dragged = card.dataset.id }
+  })
+  document.querySelectorAll('.col').forEach(col => {
+    col.ondragover = (e) => { e.preventDefault(); col.classList.add('over') }
+    col.ondragleave = () => col.classList.remove('over')
+    col.ondrop = async (e) => {
+      e.preventDefault(); col.classList.remove('over')
+      if (!dragged) return
+      const status = col.dataset.status
+      const res = await fetch('/api/agent/move?tenant=' + encodeURIComponent(tenant), {
+        method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ id: dragged, status })
+      })
+      if (!res.ok) alert((await res.json()).error || 'не удалось переместить')
+      dragged = null
+      render()
+    }
+  })
+}
+
+async function cancelAgent(id) {
+  if (!confirm('Отменить задачу?')) return
+  const res = await fetch('/api/agent/cancel?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  const data = await res.json()
+  if (data.error) alert(data.error)
+  render()
+}
+
+async function retryAgent(taskId, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'запуск…' }
+  const res = await fetch('/api/agent/retry?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: taskId }),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : `состояние: ${data.state}`)
+  render()
+}
+
+async function runAgent(id, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'выполняется…' }
+  const res = await fetch('/api/agent/run?tenant=' + encodeURIComponent(tenant), { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ id }) })
+  const data = await res.json()
+  alert(data.state ? `состояние: ${data.state}` : (data.error || 'ошибка'))
+  render()
+}
+async function seedHooks() {
+  await fetch('/api/hooks/seed?tenant=' + encodeURIComponent(tenant), { method:'POST' })
+  render()
+}
+async function toggleIntegration(kind, system, enabled) {
+  await fetch('/api/integrations/toggle?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind, system, enabled: Boolean(enabled) }),
+  })
+  render()
+}
+
+async function deleteIntegration(kind, system) {
+  if (!confirm(`Удалить привязку ${kind}/${system}?`)) return
+  await fetch('/api/integrations/delete?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind, system }),
+  })
+  render()
+}
+
+async function checkConfluence() {
+  const q = document.getElementById('conf-q').value || 'документация'
+  document.getElementById('conf-out').textContent = 'ищу…'
+  const res = await fetch('/api/confluence/context?tenant=' + encodeURIComponent(tenant) + '&q=' + encodeURIComponent(q))
+  const data = await res.json()
+  document.getElementById('conf-out').textContent = data.error ? data.error : (data.context || 'ничего не найдено')
+}
+
+function moveRule(button, direction) {
+  const row = button.closest('tr')
+  const sibling = direction < 0 ? row.previousElementSibling : row.nextElementSibling
+  if (!sibling) return
+  if (direction < 0) row.parentNode.insertBefore(row, sibling)
+  else row.parentNode.insertBefore(sibling, row)
+}
+
+function addRuleRow() {
+  const body = document.getElementById('rules-body')
+  const actions = ['авто', 'в_сводку', 'делегировать', 'спросить_руководителя', 'игнорировать']
+  const row = document.createElement('tr')
+  row.innerHTML = `<td><input class="r-title" value="Новое правило" size="16"></td>
+    <td><input class="r-keywords" placeholder="слово, ещё слово" size="34"></td>
+    <td><select class="r-action">${actions.map((a) => `<option value="${a}">${a}</option>`).join('')}</select></td>
+    <td><input type="checkbox" class="r-enabled" checked></td>
+    <td><button onclick="this.closest('tr').remove()">×</button></td>`
+  body.appendChild(row)
+}
+
+async function saveAutonomyUI() {
+  const enabled = document.getElementById('au-enabled').checked
+  const allowed = [...document.querySelectorAll('.au-action:checked')].map((el) => el.value)
+  const res = await fetch('/api/triage/autonomy?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled, allowed }),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : `порог сохранён: ${data.enabled ? 'вкл' : 'выкл'}, действий ${data.allowed.length}`)
+}
+
+async function saveTriageRulesUI() {
+  const rules = [...document.querySelectorAll('#rules-body tr')].map((row, index) => ({
+    id: `rule-${index + 1}-${Date.now()}`,
+    title: row.querySelector('.r-title').value,
+    keywords: row.querySelector('.r-keywords').value.split(',').map((s) => s.trim()).filter(Boolean),
+    action: row.querySelector('.r-action').value,
+    enabled: row.querySelector('.r-enabled').checked,
+    reason: '',
+  }))
+  const res = await fetch('/api/triage/rules?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ rules }),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : `сохранено правил: ${data.rules.length}`)
+  render()
+}
+
+async function testTriageRule() {
+  const subject = document.getElementById('tr-subject').value
+  const text = document.getElementById('tr-text').value
+  const res = await fetch('/api/triage/check?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ subject, text }),
+  })
+  const data = await res.json()
+  document.getElementById('tr-result').textContent = data.matched
+    ? `сработает правило «${data.matched.title}» → ${data.matched.action}`
+    : 'правила не совпали — решение примет модель'
+}
+
+async function avatarStart() {
+  await fetch('/api/avatar/start?tenant=' + encodeURIComponent(tenant), { method: 'POST' })
+  render()
+}
+
+async function avatarStop() {
+  await fetch('/api/avatar/stop?tenant=' + encodeURIComponent(tenant), { method: 'POST' })
+  render()
+}
+
+async function avatarSay() {
+  const text = document.getElementById('av-text').value
+  const res = await fetch('/api/avatar/speak?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : `сказано фраз: ${data.sentences ?? 1}`)
+}
+
+async function avatarAsk() {
+  const question = document.getElementById('av-question').value.trim()
+  if (!question) return alert('нужен вопрос')
+  const projectId = document.getElementById('av-project').value.trim() || undefined
+  const out = document.getElementById('av-answer')
+  out.textContent = 'думаю…'
+  const res = await fetch('/api/avatar/answer?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ question, projectId, speak: true }),
+  })
+  const data = await res.json()
+  out.textContent = data.error ? data.error : `${data.answer}${data.spoken ? ' (озвучено)' : ''}`
+}
+
+async function avatarListenStart() {
+  const projectId = document.getElementById('av-project')?.value.trim() || undefined
+  const res = await fetch('/api/avatar/listen/start?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId }),
+  })
+  const data = await res.json()
+  const el = document.getElementById('av-listen')
+  if (el) el.textContent = data.error ? data.error : 'слушатель: работает'
+}
+
+async function avatarListenStop() {
+  await fetch('/api/avatar/listen/stop?tenant=' + encodeURIComponent(tenant), { method: 'POST' })
+  const el = document.getElementById('av-listen')
+  if (el) el.textContent = 'слушатель: остановлен'
+}
+
+async function saveProtocolAutosend() {
+  const enabled = document.getElementById('proto-autosend').checked
+  await fetch('/api/protocol/autosend?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled }),
+  })
+}
+
+async function openProtocolSteps(id) {
+  const data = await api('/api/protocol/steps?id=' + encodeURIComponent(id))
+  document.getElementById('ps-title').textContent = data.meetingId ? String(data.meetingId).slice(0, 8) : ''
+  const content = document.getElementById('ps-content')
+  if (data.error) { content.textContent = data.error; document.getElementById('protocol-steps').showModal(); return }
+  const tasks = (data.tasks || []).map((t) => `<div class="row" style="margin:6px 0">
+    <span class="${t.overdue ? 'bad' : ''}">${t.due ? esc(t.due) : 'без срока'}</span>
+    <b>${esc(t.title)}</b>
+    <span class="muted">${esc(t.assignee_name || '—')} · ${pill(t.status)}</span></div>`).join('') || '<div class="muted">задач нет</div>'
+  const meetings = (data.meetings || []).map((m) => `<div class="row" style="margin:6px 0"><span class="muted">${esc((m.when || '').slice(0, 16))}</span> <b>${esc(m.title)}</b> <span class="muted">${esc((m.participants || []).join(', '))}</span></div>`).join('') || '<div class="muted">следующих встреч нет</div>'
+  content.innerHTML = `<div class="row"><strong>Задачи по сроку</strong></div>${tasks}
+    <div class="row" style="margin-top:12px"><strong>Следующие встречи</strong></div>${meetings}`
+  document.getElementById('protocol-steps').showModal()
+}
+
+async function speakProtocol(id) {
+  const row = await api('/api/protocol/get?id=' + encodeURIComponent(id))
+  const summary = row.summary || 'Протокол встречи готов к утверждению.'
+  const res = await fetch('/api/avatar/speak?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: summary }),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : `озвучено фраз: ${data.sentences ?? 1}`)
+}
+
+async function addInstructionUI() {
+  const text = document.getElementById('instr-text').value.trim()
+  if (!text) return alert('нужен текст')
+  const res = await fetch('/api/learning/instructions?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }),
+  })
+  const data = await res.json()
+  if (data.error) alert(data.error)
+  render()
+}
+
+async function deleteInstructionUI(id) {
+  await fetch('/api/learning/instructions/delete?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  render()
+}
+
+async function resetLearning() {
+  if (!confirm('Сбросить все правки, которым научился агент?')) return
+  await fetch('/api/learning/reset?tenant=' + encodeURIComponent(tenant), { method: 'POST' })
+  render()
+}
+
+async function pullJiraUI() {
+  const res = await fetch('/api/jira/pull?tenant=' + encodeURIComponent(tenant), { method: 'POST' })
+  const data = await res.json()
+  alert(data.error ? data.error : `проверено ${data.checked ?? 0}, обновлено ${data.updated ?? 0}, неизвестных ${data.unknown ?? 0}`)
+  render()
+}
+
+async function composeOutbox() {
+  const subject = document.getElementById('ob-subject').value
+  const text = document.getElementById('ob-text').value
+  if (!subject.trim()) return alert('нужна тема')
+  const res = await fetch('/api/outbox/compose?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ subject, text }),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : 'черновик создан')
+  render()
+}
+
+let planTaskId = ''
+async function openTaskPlan(id) {
+  planTaskId = id
+  document.getElementById('tp-title').textContent = ''
+  document.getElementById('tp-content').textContent = 'загрузка…'
+  document.getElementById('task-plan').showModal()
+  let plan = await api('/api/task/plan?id=' + encodeURIComponent(id))
+  if (!plan || !plan.steps) {
+    const res = await fetch('/api/task/plan?tenant=' + encodeURIComponent(tenant), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+    })
+    const data = await res.json()
+    if (data.error) { document.getElementById('tp-content').textContent = data.error; return }
+    plan = data
+  }
+  document.getElementById('tp-title').textContent = ''
+  document.getElementById('tp-content').innerHTML = `<p>${esc(plan.summary || '')}</p>
+    <ol>${(plan.steps || []).map((s) => `<li><b>${esc(s.title)}</b>${s.detail ? ` — ${esc(s.detail)}` : ''}</li>`).join('')}</ol>
+    ${(plan.risks || []).length ? `<div class="muted">риски: ${esc((plan.risks || []).join('; '))}</div>` : ''}`
+  document.getElementById('tp-assignee').value = plan.delegateTo || ''
+  document.getElementById('tp-executor').value = plan.delegateExecutor || 'human'
+  document.getElementById('tp-due').value = plan.due || ''
+  document.getElementById('tp-steps').value = (plan.steps || []).map((s) => s.title).join('\n')
+}
+
+async function savePlanEdits() {
+  const steps = document.getElementById('tp-steps').value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+  const res = await fetch('/api/task/plan/edit?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id: planTaskId, steps }),
+  })
+  const data = await res.json()
+  if (data.error) alert(data.error)
+  else openTaskPlan(planTaskId)
+}
+
+async function delegateFromPlan() {
+  const res = await fetch('/api/task/delegate?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      id: planTaskId,
+      assigneeName: document.getElementById('tp-assignee').value.trim() || null,
+      executor: document.getElementById('tp-executor').value,
+      due: document.getElementById('tp-due').value.trim() || null,
+    }),
+  })
+  const data = await res.json()
+  if (data.error) alert(data.error)
+  else { document.getElementById('task-plan').close(); render() }
+}
+
+async function addManualSignal() {
+  const text = document.getElementById('manual-text').value.trim()
+  if (!text) return alert('нужен текст')
+  const res = await fetch('/api/signals/manual?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }),
+  })
+  const data = await res.json()
+  if (data.error) alert(data.error)
+  else { document.getElementById('manual-text').value = ''; render() }
+}
+
+async function saveCalendarAutonomy() {
+  const body = {
+    enabled: document.getElementById('ca-enabled').checked,
+    acceptFree: document.getElementById('ca-accept').checked,
+    proposeOnConflict: document.getElementById('ca-propose').checked,
+  }
+  await fetch('/api/calendar/autonomy?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })
+  render()
+}
+
+async function respondInvite(decisionId, action, useProposed) {
+  const res = await fetch('/api/calendar/invites/respond?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ decisionId, action, useProposed }),
+  })
+  const data = await res.json()
+  if (data.error) alert(data.error)
+  else alert(action === 'accept' ? 'принято' : useProposed ? 'отправлен отказ с вариантом времени' : 'отклонено')
+  render()
+}
+
+async function scanInvitesUI() {
+  const res = await fetch('/api/calendar/invites/scan?tenant=' + encodeURIComponent(tenant), { method: 'POST' })
+  const data = await res.json()
+  alert(data.error ? data.error : `приглашений: ${data.incoming}, новых сигналов: ${data.signals}, решений: ${data.decisions}`)
+}
+
+async function createCalendarEvent() {
+  const summary = document.getElementById('cal-summary').value
+  const start = document.getElementById('cal-start').value
+  const end = document.getElementById('cal-end').value
+  if (!summary || !start) return alert('нужны название и начало')
+  const res = await fetch('/api/calendar/create?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ summary, start, end }),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : 'встреча создана')
+  calendarDate = start.slice(0, 10)
+  render()
+}
+
+async function runSchedulerJob(job) {
+  const res = await fetch('/api/scheduler/run?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job }),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : `задача ${job} выполнена`)
+  render()
+}
+
+async function saveSchedulerUI() {
+  const workdays = [...document.querySelectorAll('.s-day:checked')].map((el) => Number(el.value))
+  const body = {
+    morning: document.getElementById('s-morning').value,
+    evening: document.getElementById('s-evening').value,
+    queue: document.getElementById('s-queue').value,
+    deadlines: document.getElementById('s-deadlines').value,
+    workdays,
+  }
+  const res = await fetch('/api/scheduler?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : 'расписание сохранено')
+  render()
+}
+
+async function saveBotSettings() {
+  const token = document.getElementById('bt-token').value
+  const chatId = document.getElementById('bt-chat').value
+  const res = await fetch('/api/bot/settings?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, chatId }),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : 'сохранено. Если меняли токен — перезапустите бота.')
+  render()
+}
+
+async function fetchMailUI() {
+  const res = await fetch('/api/mail/fetch?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ limit: 5 }),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : `получено ${data.fetched}, новых ${data.stored}, дублей ${data.duplicates}`)
+  render()
+}
+
+async function triageNowUI() {
+  const res = await fetch('/api/triage/run?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ limit: 3 }),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : `писем ${data.signals}, решений ${data.decisions}, предохранитель ${data.guardOverrides}`)
+  render()
+}
+
+async function overrideTriage(id) {
+  const action = document.getElementById('ov-' + id).value
+  const res = await fetch('/api/triage/override?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decisionId: id, action }),
+  })
+  const data = await res.json()
+  if (data.error) alert(data.error)
+  else alert(`было ${data.before}, стало ${data.after} — агент запомнил`)
+  render()
+}
+
+async function sendOutbox(id) {
+  const res = await fetch('/api/outbox/send?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : `отправлено на ${data.to}`)
+  render()
+}
+
+async function editProtocol(id) {
+  const row = await api('/api/protocol/get?id=' + encodeURIComponent(id))
+  if (row.error) return alert(row.error)
+  currentProtocol = id
+  $('#pe-summary').value = row.summary ?? ''
+  $('#pe-payload').value = row.payload ?? ''
+  $('#pedit').showModal()
+}
+
+async function saveProtocolEdit() {
+  if (!currentProtocol) return
+  const res = await fetch('/api/protocol/save?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id: currentProtocol, summary: $('#pe-summary').value, payload: $('#pe-payload').value }),
+  })
+  const data = await res.json()
+  if (data.error) return alert(data.error)
+  $('#pedit').close()
+  render()
+}
+
+async function deleteProtocol(id) {
+  if (!confirm('Удалить протокол?')) return
+  await fetch('/api/protocol/delete?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  render()
+}
+
+async function regenerateProtocol(id) {
+  if (!confirm('Перегенерировать протокол по встрече? Это займёт около минуты.')) return
+  const res = await fetch('/api/protocol/regenerate?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : `готово, решений: ${data.decisions}`)
+  render()
+}
+
+async function reopenProtocol(id) {
+  const res = await fetch('/api/protocol/reopen?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  if (!res.ok) alert('не удалось вернуть')
+  render()
+}
+
+async function showProtocolSummary(id) {
+  const r = await fetch('/api/protocol/followups/summary?tenant=' + encodeURIComponent(tenant) + '&id=' + encodeURIComponent(id))
+  const d = await r.json()
+  alert(d.error ? 'Ошибка: ' + d.error : d.text)
+}
+
+async function remindProtocol(id) {
+  const r = await fetch('/api/protocol/followups/remind?tenant=' + encodeURIComponent(tenant), { method: 'POST' })
+  const d = await r.json()
+  alert(d.error ? 'Ошибка: ' + d.error : 'Напоминаний отправлено: ' + d.sent)
+}
+
+async function sendFollowupsToTg(id) {
+  const r = await fetch('/api/protocol/followups/send?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  const d = await r.json()
+  alert(d.error ? 'Ошибка: ' + d.error : 'Отправлено вопросов: ' + d.sent)
+}
+
+async function sendProtocolToTg(id) {
+  const r = await fetch('/api/protocol/send?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  const d = await r.json()
+  alert(d.error ? 'Ошибка: ' + d.error : 'Отправлено в Telegram, message_id ' + d.messageId)
+}
+
+async function approveProtocol(id) {
+  const res = await fetch('/api/protocol/approve?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  const data = await res.json()
+  if (!res.ok) alert(data.error || 'ошибка')
+  else alert(`протокол применён: задач ${data.tasksCreated}`)
+  render()
+}
+
+async function editHook(id) {
+  const hooks = await api('/api/hooks')
+  const hook = hooks.find((h) => h.id === id)
+  if (!hook) return
+  document.getElementById('h-edit-id').value = hook.id
+  document.getElementById('h-edit-name').value = hook.name
+  document.getElementById('h-edit-when').value = JSON.stringify(hook.when ?? {})
+  document.getElementById('h-edit-then').value = JSON.stringify(hook.then ?? {})
+  document.getElementById('hedit').showModal()
+}
+
+async function saveHookEdit() {
+  const body = {
+    id: document.getElementById('h-edit-id').value,
+    name: document.getElementById('h-edit-name').value,
+    when: JSON.parse(document.getElementById('h-edit-when').value || '{}'),
+    then: JSON.parse(document.getElementById('h-edit-then').value || '{}'),
+    enabled: true,
+  }
+  const res = await fetch('/api/hooks/save?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })
+  const data = await res.json()
+  if (data.error) return alert(data.error)
+  document.getElementById('hedit').close()
+  render()
+}
+
+async function deleteHook(id) {
+  if (!confirm(`Удалить хук ${id}?`)) return
+  await fetch('/api/hooks/remove?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  render()
+}
+
+async function toggleHook(id, enabled) {
+  await fetch('/api/hooks/toggle?tenant=' + encodeURIComponent(tenant), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, enabled: Boolean(enabled) }),
+  })
+  render()
+}
+
+async function refreshBell() {
+  try {
+    const state = await (await fetch('/api/notifications?tenant=' + encodeURIComponent(tenant))).json()
+    const bell = document.getElementById('abell')
+    bell.textContent = state.paused ? '🔕' : '🔔'
+    bell.title = state.paused ? `пауза ещё ${Math.max(1, Math.round((new Date(state.until).getTime() - Date.now()) / 60000))} мин` : 'напоминания включены'
+  } catch {
+    /* без сервера не ломаемся */
+  }
+}
+
+document.getElementById('abell').onclick = async () => {
+  const state = await (await fetch('/api/notifications?tenant=' + encodeURIComponent(tenant))).json()
+  await fetch(state.paused ? '/api/notifications/resume' : '/api/notifications/pause', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ minutes: 60 }),
+  })
+  refreshBell()
+}
+
+async function addHookUI() {
+  const when = {}
+  const then = {}
+  const kind = $('#h-kind').value
+  const executor = $('#h-executor').value
+  const status = $('#h-status').value
+  if (kind) when.kind = kind
+  if (executor) when.executor = executor
+  if (status) then.status = status
+  if ($('#h-approval').checked) then.requireApproval = true
+  const body = { id: $('#h-id').value.trim(), name: $('#h-name').value.trim(), when, then, enabled: true }
+  if (!body.id || !body.name) return alert('нужны id и название')
+  const res = await fetch('/api/hooks/add?tenant=' + encodeURIComponent(tenant), { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(body) })
+  if (!res.ok) alert((await res.json()).error || 'ошибка')
+  render()
+}
+
+async function seedIntegrations() {
+  await fetch('/api/integrations/seed?tenant=' + encodeURIComponent(tenant), { method:'POST' })
+  render()
+}
+async function setIntegrationUI() {
+  const body = { kind: $('#i-kind').value, system: $('#i-system').value.trim(), baseUrl: $('#i-base').value.trim(), target: $('#i-target').value.trim() || null }
+  const res = await fetch('/api/integrations/set?tenant=' + encodeURIComponent(tenant), { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(body) })
+  if (!res.ok) alert((await res.json()).error || 'ошибка')
+  render()
+}
+
+async function deleteTenant(id) {
+  if (!confirm(`Удалить тенанта ${id}?`)) return
+  const res = await fetch('/api/tenants/delete', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  const data = await res.json()
+  if (data.error) alert(data.error)
+  await loadTenants()
+  render()
+}
+
+async function createTenant() {
+  const body = {
+    id: $('#nid').value.trim(),
+    name: $('#nname').value.trim(),
+    chatId: $('#nchat').value.trim() || undefined,
+    profilePath: $('#nprof')?.value.trim() || undefined,
+  }
+  const res = await fetch('/api/tenants/create', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(body) })
+  if (!res.ok) alert((await res.json()).error || 'ошибка')
+  await loadTenants()
+  render()
+}
+
+async function editProfile(id) {
+  const data = await api('/api/profile?tenant=' + encodeURIComponent(id))
+  document.getElementById('p-tenant').textContent = id
+  document.getElementById('p-path').value = data.path
+  document.getElementById('p-yaml').value = data.yaml
+  document.getElementById('p-status').textContent = data.exists ? '' : 'новый профиль'
+  document.getElementById('leader-profile').showModal()
+}
+
+async function saveProfile() {
+  const id = document.getElementById('p-tenant').textContent
+  const yaml = document.getElementById('p-yaml').value
+  const path = document.getElementById('p-path').value.trim()
+  const status = document.getElementById('p-status')
+  status.textContent = 'проверяю…'
+  const res = await fetch('/api/profile?tenant=' + encodeURIComponent(id), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ yaml, path }),
+  })
+  const data = await res.json()
+  if (!res.ok) {
+    status.textContent = data.error || 'ошибка'
+    return
+  }
+  status.textContent = `сохранено: ${data.path}`
+  await loadTenants()
+}
+
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.remove('active'))
+  b.classList.add('active'); tab = b.dataset.t; render()
+})
+$('#tenant').onchange = (e) => { tenant = e.target.value; localStorage.setItem('tenant', tenant); render() }
+$('#refresh').onclick = render
+
+loadTenants().then(render)
+refreshBell()
+</script>
+</body>
+</html>
+

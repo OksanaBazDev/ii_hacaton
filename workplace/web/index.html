@@ -1,0 +1,1013 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>workplace</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --fg:#e6e8ee; --dim:#8b93a5; --acc:#6ea8fe; --ok:#4ade80; --bad:#f87171; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  header { display:flex; gap:16px; align-items:center; padding:12px 18px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:5; }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  select, input, button { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font:inherit; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  .grow { flex:1; }
+  .tabs { display:flex; gap:6px; padding:10px 18px; border-bottom:1px solid var(--line); }
+  .tabs button { background:transparent; border:1px solid transparent; color:var(--dim); }
+  .tabs button.active { color:var(--fg); border-color:var(--line); background:var(--panel); }
+  main { padding:18px; max-width:1400px; margin:0 auto; }
+  .cards { display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; margin-bottom:18px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .card .n { font-size:28px; font-weight:650; }
+  .card .l { color:var(--dim); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .box { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .box h3 { margin:0 0 12px; font-size:13px; color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+  .bar { display:grid; grid-template-columns:90px 1fr 46px; gap:8px; align-items:center; margin:6px 0; font-size:13px; }
+  .bar .fill { height:8px; background:var(--acc); border-radius:4px; opacity:.85; }
+  .bar .n { text-align:right; color:var(--dim); }
+  table { width:100%; border-collapse:collapse; }
+  td, th { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); font-size:13px; }
+  th { color:var(--dim); font-weight:500; font-size:12px; }
+  tr.row { cursor:pointer; }
+  tr.row:hover { background:#1c202a; }
+  .kind { display:inline-block; padding:1px 8px; border-radius:999px; font-size:11px; border:1px solid var(--line); }
+  .kind.task { color:#93c5fd; } .kind.decision { color:#fbbf24; } .kind.risk { color:#f87171; }
+  .kind.question { color:#a78bfa; } .kind.obligation { color:#34d399; }
+  .muted { color:var(--dim); }
+  .ex { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:8px; display:flex; gap:10px; align-items:flex-start; }
+  .ex > .kind { flex:0 0 auto; align-self:flex-start; white-space:nowrap; line-height:1.6; }
+  .ex .body { flex:1; }
+  .ex .meta { color:var(--dim); font-size:12px; margin-top:4px; }
+  .ex button { padding:3px 9px; font-size:12px; }
+  .ex button.ok:hover { border-color:var(--ok); color:var(--ok); }
+  .ex button.no:hover { border-color:var(--bad); color:var(--bad); }
+  .filters { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
+  .filters button.on { border-color:var(--acc); color:var(--acc); }
+  dialog { background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:14px; width:min(1100px, 94vw); max-height:88vh; padding:0; }
+  dialog .head { padding:14px 18px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; }
+  dialog .body { padding:14px 18px; overflow:auto; max-height:70vh; display:grid; grid-template-columns:1.3fr 1fr; gap:16px; }
+  .seg { font-size:12.5px; margin-bottom:6px; }
+  .seg .sp { color:var(--acc); }
+  .seg .ts { color:var(--dim); font-variant-numeric:tabular-nums; margin-right:6px; }
+  .hit { padding:10px 12px; border:1px solid var(--line); border-radius:10px; margin-bottom:8px; }
+  .hit .meta { color:var(--dim); font-size:12px; margin-bottom:4px; }
+  .empty { color:var(--dim); padding:20px; text-align:center; }
+  #tl td:first-child { max-width:760px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .loading { color:var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>workplace</h1>
+  <select id="tenant"></select>
+  <input id="q" class="grow" placeholder="поиск по расшифровкам — Enter" />
+  <button id="expand" title="расширить запрос синонимами">expand</button>
+  <button id="bell" title="напоминания включены">🔔</button>
+  <a href="/admin.html">агент</a>
+  <a href="/avatar/" target="_blank">аватар</a>
+</header>
+
+<div class="tabs">
+  <button data-tab="overview" class="active">Обзор</button>
+  <button data-tab="meetings">Встречи</button>
+  <button data-tab="tasks">Задачи</button>
+  <button data-tab="extracts">Извлечения</button>
+  <button data-tab="review">Разбор</button>
+  <button data-tab="people">Люди</button>
+  <button data-tab="connectors">Коннекторы</button>
+  <button data-tab="calendar">Календарь</button>
+  <button data-tab="search">Поиск</button>
+</div>
+
+<main>
+    <div id="crumbs" class="muted" style="margin-bottom:10px"></div>
+  <section id="overview">
+    <div class="cards">
+      <div class="card"><div class="n" id="c-meetings">—</div><div class="l">встреч</div></div>
+      <div class="card"><div class="n" id="c-segments">—</div><div class="l">сегментов</div></div>
+      <div class="card"><div class="n" id="c-extracts">—</div><div class="l">извлечений</div></div>
+      <div class="card"><div class="n" id="c-hours">—</div><div class="l">освобождено часов</div></div>
+    </div>
+    <div class="cols">
+      <div class="box"><h3>По типам</h3><div id="kinds"></div></div>
+      <div class="box"><h3>Встречи по неделям</h3><div id="weeks"></div></div>
+    </div>
+    <div class="box" style="margin-top:16px"><h3>Самые насыщенные встречи</h3><div id="top"></div></div>
+  </section>
+
+  <section id="meetings" hidden>
+    <div class="box"><table><thead><tr><th>Дата</th><th>Встреча</th><th>Сегм.</th><th>Извл.</th></tr></thead><tbody id="mt"></tbody></table></div>
+  </section>
+
+  <section id="demo" hidden>
+    <div class="box" style="margin-bottom:12px"><h3>Главный сценарий</h3><div id="demo-cards" class="muted">загрузка…</div></div>
+  </section>
+
+  <section id="calendar" hidden>
+    <iframe src="/calendar.html" title="Календарь демо" style="width:100%;height:1100px;border:0;border-radius:10px;background:#0b1220"></iframe>
+  </section>
+
+  <section id="tasks" hidden>
+    <style>
+      .kanban { display:grid; grid-template-columns:repeat(4, minmax(200px,1fr)); gap:10px; }
+      .kcol { background:#101728; border:1px dashed #26324c; border-radius:10px; padding:8px; min-height:140px; }
+      .kcol.over { border-color:#7aa2ff; }
+      .khead { color:#93a1c2; font-size:12px; margin-bottom:8px; display:flex; justify-content:space-between; }
+      .kcard { background:#151d31; border:1px solid #26324c; border-radius:8px; padding:8px; margin-bottom:8px; cursor:grab; }
+      .ktitle { font-size:13px; margin-bottom:6px; }
+      .kmeta { display:flex; gap:4px; flex-wrap:wrap; color:#93a1c2; font-size:11px; }
+      @media (max-width:900px){ .kanban { grid-template-columns:1fr 1fr } }
+  #chat-fab { position:fixed; right:20px; bottom:20px; width:52px; height:52px; border-radius:50%; border:1px solid #26324c; background:#151d31; color:#e6ecff; font-size:22px; cursor:pointer; z-index:50; }
+  #chat-panel { position:fixed; right:20px; bottom:84px; width:380px; height:480px; display:none; flex-direction:column; background:#0f172a; border:1px solid #26324c; border-radius:12px; z-index:50; overflow:hidden; }
+  #chat-panel.open { display:flex; }
+  .chead { display:flex; justify-content:space-between; align-items:center; padding:10px 12px; border-bottom:1px solid #26324c; font-size:13px; color:#93a1c2; }
+  #chat-log { flex:1; overflow:auto; padding:10px; display:flex; flex-direction:column; gap:8px; }
+  .cmsg { max-width:85%; padding:8px 10px; border-radius:10px; font-size:13px; white-space:pre-wrap; }
+  .cmsg.me { align-self:flex-end; background:#1d4ed8; color:#fff; }
+  .cmsg.bot { align-self:flex-start; background:#151d31; border:1px solid #26324c; }
+  .cinput { display:flex; gap:6px; padding:8px; border-top:1px solid #26324c; }
+  .cinput textarea { flex:1; resize:none; background:#101728; color:#e6ecff; border:1px solid #26324c; border-radius:8px; padding:6px 8px; font:inherit; }
+    </style>
+    <div class="filters" id="tfilters">
+      <button id="tv-kanban" onclick="setTaskView('kanban')">Канбан</button>
+      <button id="tv-list" onclick="setTaskView('list')">Список</button>
+      <span class="muted" id="tcount"></span>
+    </div>
+    <div class="box" style="margin-bottom:12px">
+      <div style="display:flex; gap:8px; flex-wrap:wrap">
+        <input id="nt-title" placeholder="новая задача" style="flex:1; min-width:220px" />
+        <select id="nt-kind">
+          <option value="own">своя</option>
+          <option value="meeting">со встречи</option>
+          <option value="control">на контроль</option>
+        </select>
+        <select id="nt-executor">
+          <option value="human">человек</option>
+          <option value="agent">агент</option>
+        </select>
+        <select id="nt-priority">
+          <option value="high">высокий</option>
+          <option value="normal" selected>обычный</option>
+          <option value="low">низкий</option>
+        </select>
+        <input id="nt-due" type="date" />
+        <button onclick="createTask()">Добавить</button>
+      </div>
+    </div>
+    <div id="taskview"></div>
+  </section>
+
+  <section id="extracts" hidden>
+    <div class="filters" id="kfilters"></div>
+    <div id="exlist"></div>
+  </section>
+
+  <section id="review" hidden>
+    <div class="box"><h3>Встречи, где тенант неочевиден</h3><div id="reviewlist"></div></div>
+  </section>
+
+  <section id="people" hidden>
+    <div class="filters">
+      <button id="pscope-tenant" onclick="setPeopleScope('tenant')">этот тенант</button>
+      <button id="pscope-all" onclick="setPeopleScope('all')">все (глобально)</button>
+      <span class="muted">человек — глобальная сущность: идентичности и заметки общие, встречи фильтруются по тенанту</span>
+    </div>
+    <div class="box" style="margin-bottom:12px"><div class="row">
+      <input id="np-name" placeholder="имя человека" style="flex:1">
+      <input id="np-email" placeholder="почта (необязательно)" style="flex:1">
+      <button onclick="createPersonUI()">добавить человека</button></div></div>
+    <div class="box" id="dupsbox" hidden style="margin-bottom:16px"><h3>Возможные дубли</h3><div id="dups"></div></div>
+    <div class="box"><table><thead><tr><th>Имя</th><th>Должность</th><th>Почта</th><th>Встреч</th><th>Последний раз</th></tr></thead><tbody id="ppl"></tbody></table></div>
+  </section>
+
+  <section id="connectors" hidden>
+    <div class="box" style="margin-bottom:12px"><h3>Внешние системы</h3><div id="ext-list" class="muted">загрузка…</div></div>
+    <div class="box" style="margin-bottom:12px"><h3>Новый коннектор</h3>
+      <div style="display:flex; gap:8px; flex-wrap:wrap">
+        <input id="nc-id" placeholder="id, например jira-alfa" />
+        <select id="nc-type"></select>
+        <input id="nc-config" placeholder='{"baseUrl":"https://...","project":"ABC"}' style="flex:1; min-width:260px" />
+        <button onclick="addConnectorUI()">Добавить</button>
+      </div>
+    </div>
+    <div class="box"><table><thead><tr><th>id</th><th>тип</th><th>состояние</th><th></th></tr></thead><tbody id="cl"></tbody></table></div>
+  </section>
+
+  <section id="search" hidden>
+    <div class="box">
+      <h3>Память компании</h3>
+      <p class="muted" style="margin:4px 0 10px">Здесь можно спросить, что обсуждали на встречах, кто обещал срок или какое решение приняли. Поиск идёт по расшифровкам.</p>
+      <div class="row" style="flex-wrap:wrap">
+        <input id="search-query" placeholder="Например: что говорили про вендоров?" style="flex:1;min-width:320px" />
+        <button onclick="runTabSearch()">Найти</button>
+      </div>
+    </div>
+    <div class="box" id="search-answer-box" hidden>
+      <h3>Ответ</h3>
+      <div id="search-answer" class="muted"></div>
+    </div>
+    <div id="hits"></div>
+    <div class="box" id="search-history-box" hidden>
+      <h3>История вопросов</h3>
+      <div id="search-history"></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="adlg">
+  <div class="card" style="width:520px; max-width:90vw">
+    <div class="row"><strong>Файлы задачи</strong><span style="flex:1"></span><button onclick="document.getElementById('adlg').close()">×</button></div>
+    <div id="alist" style="margin:10px 0"></div>
+    <div class="row"><input type="file" id="afile"><button onclick="uploadAttachment()">загрузить</button></div>
+  </div>
+</dialog>
+<dialog id="dlg">
+  <div class="head"><strong id="dt"></strong><span class="muted" id="dm"></span><span class="grow"></span><button onclick="dlg.close()">закрыть</button></div>
+  <div class="body"><div><div id="dparts" style="margin-bottom:12px"></div><h3 class="muted">Расшифровка</h3><div id="dsegs"></div></div><div><h3 class="muted">Извлечения</h3><div id="dexs"></div></div></div>
+</dialog>
+
+<dialog id="pdlg">
+  <div class="head"><strong id="pn"></strong><span class="grow"></span><button onclick="pdlg.close()">закрыть</button></div>
+  <div class="body" style="grid-template-columns:1fr"><div id="pbody"></div></div>
+</dialog>
+
+<script>
+const $ = (s) => document.querySelector(s)
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
+const tenant = () => $('#tenant').value
+const api = async (p) => (await fetch(location.origin + p)).json()
+let tenantsCache = []
+
+async function initTenants() {
+  const list = await fetch(location.origin + '/api/tenants').then((r) => r.json())
+  tenantsCache = Array.isArray(list) ? list : []
+  const select = $('#tenant')
+  select.innerHTML = tenantsCache.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')
+  const saved = localStorage.getItem('tenant')
+  const preferred = tenantsCache.some((t) => t.id === saved) ? saved : (tenantsCache.find((t) => t.id === 'work')?.id ?? tenantsCache[0]?.id)
+  if (preferred) select.value = preferred
+  select.onchange = () => {
+    localStorage.setItem('tenant', select.value)
+    loadOverview(); loadMeetings(); loadExtracts(); loadReview()
+  }
+}
+let currentKind = null
+
+document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b))
+  for (const id of ['overview','meetings','tasks','extracts','review','people','connectors','demo','calendar','search']) $('#' + id).hidden = id !== b.dataset.tab
+  history.replaceState(null, '', '#' + b.dataset.tab)
+  const sectionNames = { overview: 'обзор', meetings: 'встречи', tasks: 'задачи', extracts: 'извлечения', review: 'разбор', people: 'люди', connectors: 'коннекторы', search: 'поиск' }
+  $('#crumbs').innerHTML = `<a href="/">база</a> → ${sectionNames[b.dataset.tab] ?? b.dataset.tab}`
+  if (b.dataset.tab === 'meetings') loadMeetings()
+  if (b.dataset.tab === 'tasks') loadTasks()
+  if (b.dataset.tab === 'extracts') loadExtracts()
+  if (b.dataset.tab === 'review') loadReview()
+  if (b.dataset.tab === 'people') loadPeople()
+  if (b.dataset.tab === 'search') { if (!$('#search-query').value.trim()) $('#search-query').value = 'вендор'; runSearch($('#search-query').value) }
+  if (b.dataset.tab === 'connectors') loadConnectors()
+  if (b.dataset.tab === 'calendar') loadCalendar()
+  if (b.dataset.tab === 'demo') loadDemo()
+})
+
+$('#tenant').onchange = () => { loadOverview(); loadMeetings(); loadExtracts() }
+$('#q').onkeydown = (e) => { if (e.key === 'Enter') runSearch() }
+$('#search-query').onkeydown = (e) => { if (e.key === 'Enter') runTabSearch() }
+$('#expand').onclick = runSearch
+
+async function loadDemo() {
+  const card = (title, text, action) => `<div style="border:1px solid #26324c;border-radius:10px;padding:12px;margin-bottom:8px">
+    <div><b>${esc(title)}</b></div><div class="muted" style="font-size:12px;margin:4px 0 8px">${esc(text)}</div>${action}</div>`
+  $('#demo-cards').innerHTML = [
+    card('1. Утренний план и решения', 'Собрать план дня и отправить в Telegram', '<button onclick="runDemoMorning(this)">Собрать и отправить</button> <span id="demo-morning-result" class="muted"></span>'),
+    card('Вечерний итог', 'Что сделано за день и что перенесено', '<button onclick="runDemoReport(\'evening\',this)">Собрать вечерний итог</button> <span id="demo-evening-result" class="muted"></span>'),
+    card('Недельный отчёт', 'Освобождённые часы, решения, протоколы', '<button onclick="runDemoReport(\'weekly\',this)">Собрать отчёт за неделю</button> <span id="demo-weekly-result" class="muted"></span>'),
+    card('2. Разбор почты', 'Очередь решений по письмам из Яндекса', '<button onclick="document.querySelector(\'button[data-tab=review]\').click()">Открыть разбор</button>'),
+    card('3. Встречи и расшифровки', '5 записанных встреч, 928 реплик', '<button onclick="document.querySelector(\'button[data-tab=meetings]\').click()">Открыть встречи</button>'),
+    card('4. Протоколы', 'Готовые протоколы и извлечения', '<button onclick="document.querySelector(\'button[data-tab=extracts]\').click()">Открыть извлечения</button>'),
+    card('5. Календарь', 'Публичный календарь Яндекса и события демо', '<button onclick="document.querySelector(\'button[data-tab=calendar]\').click()">Открыть календарь</button>'),
+    card('6. Цифровой аватар', 'Говорящий аватар с голосом', '<a href="/avatar/" target="_blank"><button>Открыть аватар</button></a>'),
+    card('7. Jira и Confluence', 'Проекты, задачи и база знаний', '<button onclick="document.querySelector(\'button[data-tab=connectors]\').click()">Открыть коннекторы</button>'),
+    card('8. Второй руководитель', 'Профиль настраивается без кода', '<a href="/admin.html"><button>Открыть настройки</button></a>'),
+  ].join('')
+}
+
+async function runDemoMorning(btn) {
+  btn.disabled = true
+  $('#demo-morning-result').textContent = 'отправляю…'
+  try {
+    const r = await fetch(`/api/scheduler/run?tenant=${tenant()}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job: 'morning' }) })
+    const d = await r.json()
+    $('#demo-morning-result').textContent = d.error ? `ошибка: ${d.error}` : 'отправлено в Telegram'
+  } catch (e) {
+    $('#demo-morning-result').textContent = `ошибка: ${e.message}`
+  }
+  btn.disabled = false
+}
+
+async function runDemoReport(job, btn) {
+  btn.disabled = true
+  const out = document.getElementById(job === 'evening' ? 'demo-evening-result' : 'demo-weekly-result')
+  if (out) out.textContent = 'отправляю…'
+  try {
+    const r = await fetch(`/api/scheduler/run?tenant=${tenant()}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job }),
+    })
+    const d = await r.json()
+    if (out) out.textContent = d.error ? `ошибка: ${d.error}` : 'отправлено в Telegram'
+  } catch (e) {
+    if (out) out.textContent = `ошибка: ${e.message}`
+  }
+  btn.disabled = false
+}
+
+async function loadCalendar() { /* календарь встроен iframe-страницей */ }
+
+async function loadOverview() {
+  const d = await api(`/api/overview?tenant=${tenant()}`)
+  $('#c-meetings').textContent = d.totals.meetings
+  $('#c-segments').textContent = d.totals.segments
+  $('#c-extracts').textContent = d.totals.extracts
+  try {
+    const stats = await api(`/api/stats?tenant=${tenant()}`)
+    $('#c-hours').textContent = stats.savedHours ?? 0
+  } catch { $('#c-hours').textContent = '0' }
+  const max = Math.max(1, ...d.kinds.map((k) => k.n))
+  $('#kinds').innerHTML = d.kinds.map((k) => `
+    <div class="bar"><span class="kind ${k.kind}">${k.kind}</span>
+      <div class="fill" style="width:${Math.round(k.n / max * 100)}%"></div><span class="n">${k.n}</span></div>`).join('') || '<div class="empty">нет данных</div>'
+  const wmax = Math.max(1, ...d.byWeek.map((w) => w.n))
+  $('#weeks').innerHTML = d.byWeek.slice(-12).map((w) => `
+    <div class="bar"><span class="muted">${w.week}</span>
+      <div class="fill" style="width:${Math.round(w.n / wmax * 100)}%; background:#34d399"></div><span class="n">${w.n}</span></div>`).join('') || '<div class="empty">нет данных</div>'
+  $('#top').innerHTML = `<table><tbody>${d.top.map((m) => `
+    <tr class="row" onclick="openMeeting('${m.id}')"><td style="width:90px" class="muted">${(m.started_at ?? '').slice(0,10)}</td>
+    <td>${esc(m.title ?? '—')}</td><td style="width:60px" class="muted">${m.n}</td></tr>`).join('')}</tbody></table>`
+}
+
+let taskView = new URLSearchParams(location.search).get('view') || localStorage.getItem('taskView') || 'kanban'
+let connectors = null
+const KCOLS = [
+  { id: 'todo', title: 'К выполнению', match: ['todo', 'open', 'inbox'] },
+  { id: 'in_progress', title: 'В работе', match: ['in_progress'] },
+  { id: 'review', title: 'На проверке', match: ['review'] },
+  { id: 'done', title: 'Готово', match: ['done', 'cancelled'] },
+]
+const TASK_STATUS = { open: 'открыта', inbox: 'входящая', todo: 'к выполнению', in_progress: 'в работе', review: 'на проверке', blocked: 'блок', done: 'готова', cancelled: 'отменена' }
+
+function setTaskView(v) { taskView = v; localStorage.setItem('taskView', v); loadTasks() }
+
+async function loadTasks() {
+  const t = tenant()
+  const rows = await api(`/api/agent/tasks?tenant=${t}`)
+  $('#tcount').textContent = `${rows.length} задач`
+  $('#tv-kanban').className = taskView === 'kanban' ? 'on' : ''
+  $('#tv-list').className = taskView === 'list' ? 'on' : ''
+  const box = $('#taskview')
+
+  if (taskView === 'kanban') {
+    box.innerHTML = `<div class="kanban">${KCOLS.map((c) => `<div class="kcol" data-status="${c.id}">
+      <div class="khead">${c.title} <span>${rows.filter((r) => c.match.includes(r.status)).length}</span></div>
+      ${rows.filter((r) => c.match.includes(r.status)).map((r) => `<div class="kcard" draggable="true" data-id="${esc(r.id)}">
+        <div class="ktitle">${esc(r.title)}</div>
+        <div class="kmeta"><span>${esc(r.kind)}</span><span>${esc(r.executor)}</span>${r.agent_state ? `<span>${esc(r.agent_state)}</span>` : ''}</div>
+      </div>`).join('')}
+    </div>`).join('')}</div>`
+    bindKanban()
+    return
+  }
+
+  if (!connectors) connectors = (await api('/api/connectors')).connectors
+    .filter((c) => c.enabled && c.ready && c.capabilities.includes('task.push'))
+  box.innerHTML = `<div class="box"><table>
+    <thead><tr><th>Задача</th><th>Вид</th><th>Исполнитель</th><th>Срок</th><th>Статус</th><th></th></tr></thead>
+    <tbody>${rows.map((x) => `<tr>
+      <td title="${esc(x.title)}">${esc(x.title)}</td>
+      <td class="muted">${esc(x.kind)}</td>
+      <td class="muted">${esc(x.executor)}</td>
+      <td class="muted">${(x.due ?? '').slice(0, 10) || '—'}</td>
+      <td><span class="kind ${x.status === 'done' ? 'obligation' : x.status === 'review' ? 'risk' : 'task'}">${TASK_STATUS[x.status] ?? x.status}</span></td>
+      <td style="white-space:nowrap">
+        ${['open', 'inbox', 'todo'].includes(x.status) ? `<button onclick="moveTaskUI('${x.id}','in_progress')">▶</button>` : ''}
+        ${!['done', 'cancelled'].includes(x.status) ? `<button onclick="moveTaskUI('${x.id}','done')">✓</button>` : ''}
+        <button onclick="pushTaskUI('${x.id}','file')" title="экспорт в файл">⇩</button>
+      <button onclick="openAttachments('${x.id}')" title="файлы">📎</button>
+      <button onclick="editTaskUI('${x.id}')" title="править">✎</button>
+      <button onclick="deleteTaskUI('${x.id}')" title="удалить">×</button>
+        ${(connectors ?? []).filter((c) => c.id !== 'file').map((c) =>
+          `<button onclick="pushTaskUI('${x.id}','${c.id}')" title="отправить в ${esc(c.title)}">${esc(c.title)}</button>`).join('')}
+      </td></tr>`).join('') || '<tr><td colspan="6" class="empty">задач нет</td></tr>'}</tbody></table></div>`
+}
+
+function bindKanban() {
+  let dragged = null
+  document.querySelectorAll('.kcard').forEach((card) => { card.ondragstart = () => { dragged = card.dataset.id } })
+  document.querySelectorAll('.kcol').forEach((col) => {
+    col.ondragover = (e) => { e.preventDefault(); col.classList.add('over') }
+    col.ondragleave = () => col.classList.remove('over')
+    col.ondrop = async (e) => {
+      e.preventDefault(); col.classList.remove('over')
+      if (!dragged) return
+      await moveTaskUI(dragged, col.dataset.status)
+      dragged = null
+    }
+  })
+}
+
+async function moveTaskUI(id, status) {
+  const r = await fetch(`/api/agent/move?tenant=${tenant()}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id, status }),
+  })
+  if (!r.ok) alert((await r.json()).error || 'не удалось переместить')
+  loadTasks()
+}
+
+async function createTask() {
+  const title = $('#nt-title').value.trim()
+  if (!title) return
+  const r = await fetch(`/api/agent/create?tenant=${tenant()}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      title,
+      kind: $('#nt-kind').value,
+      executor: $('#nt-executor').value,
+      priority: $('#nt-priority').value,
+      due: $('#nt-due').value || null,
+    }),
+  })
+  if (!r.ok) alert((await r.json()).error || 'не удалось создать')
+  $('#nt-title').value = ''
+  loadTasks()
+}
+
+async function pushTaskUI(id, connector) {
+  const r = await fetch(`/api/tasks/push?tenant=${tenant()}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id, connector }),
+  })
+  const data = await r.json()
+  if (data.error) alert(data.error)
+  loadTasks()
+}
+
+async function setTaskStatus(id, status) { await moveTaskUI(id, status) }
+
+async function loadConnectors() {
+  loadExternalConnectors()
+  const d = await api('/api/connectors')
+  $('#nc-type').innerHTML = d.types.map((t) => `<option value="${t.type}">${esc(t.title)}</option>`).join('')
+  $('#cl').innerHTML = d.connectors.map((c) => `
+    <tr><td>${esc(c.id)}</td><td class="muted">${esc(c.type)}</td>
+      <td>${!c.enabled ? '<span class="muted">выключен</span>'
+        : c.ready ? '<span style="color:#4ade80">готов</span>'
+        : `<span style="color:#f87171">${esc(c.problem ?? 'ошибка')}</span>`}</td>
+      <td><button onclick="toggleConnector('${c.id}',${c.enabled ? 0 : 1})">${c.enabled ? 'выключить' : 'включить'}</button>
+      <button onclick="testConnector('${c.id}')">проверить</button>
+      <button onclick="removeConnectorUI('${c.id}')" title="удалить">×</button></td></tr>`).join('')
+    || '<tr><td colspan="4" class="empty">нет коннекторов</td></tr>'
+  connectors = null
+}
+
+async function loadExternalConnectors() {
+  const box = $('#ext-list')
+  if (!box) return
+  const [jira, yandex] = await Promise.all([
+    api('/api/atlassian/status').catch((e) => ({ error: e.message })),
+    api('/api/yandex/status').catch((e) => ({ error: e.message })),
+  ])
+  const card = (title, ok, lines) => `<div style="border:1px solid #26324c;border-radius:10px;padding:10px;margin-bottom:8px">
+    <div><b>${esc(title)}</b> <span style="color:${ok ? '#4ade80' : '#f87171'}">${ok ? 'подключено' : 'ошибка'}</span></div>
+    <div class="muted" style="font-size:12px;margin-top:4px">${lines.map(esc).join(' · ')}</div></div>`
+  box.innerHTML = [
+    card('Jira', !jira.error && Boolean(jira.me), [jira.config?.jiraBase ?? '', `проектов: ${jira.projects?.length ?? 0}`, jira.error ?? '']),
+    card('Confluence', !jira.error, [jira.config?.confluenceBase ?? '', `страниц: ${jira.pages ?? 0}`, jira.error ?? '']),
+    card('Яндекс.Почта', !yandex.error && yandex.check?.imap?.ok, [`писем: ${yandex.check?.imap?.messages ?? 0}`, yandex.check?.smtp?.ok ? 'SMTP ok' : 'SMTP нет', yandex.error ?? '']),
+    card('Яндекс.Календарь', !yandex.error && yandex.check?.caldav?.ok, [`календарей: ${yandex.check?.caldav?.calendars?.length ?? 0}`, yandex.error ?? '']),
+  ].join('')
+}
+
+async function addConnectorUI() {
+  const id = $('#nc-id').value.trim()
+  const type = $('#nc-type').value
+  if (!id) return
+  let config = {}
+  try {
+    config = $('#nc-config').value.trim() ? JSON.parse($('#nc-config').value) : {}
+  } catch {
+    alert('конфиг должен быть JSON')
+    return
+  }
+  const r = await fetch('/api/connectors/add', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id, type, config }),
+  })
+  const data = await r.json()
+  if (data.error) { alert(data.error); return }
+  $('#nc-id').value = ''
+  $('#nc-config').value = ''
+  loadConnectors()
+}
+
+async function toggleConnector(id, enabled) {
+  await fetch('/api/connectors/toggle', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id, enabled: Boolean(enabled) }),
+  })
+  loadConnectors()
+}
+
+async function loadMeetings() {
+  const rows = await api(`/api/meetings?tenant=${tenant()}&limit=300`)
+  $('#mt').innerHTML = rows.map((m) => `
+    <tr class="row" onclick="openMeeting('${m.id}')">
+      <td style="width:100px" class="muted">${(m.started_at ?? '').slice(0,10)}</td>
+      <td>${esc(m.title ?? '—')}</td>
+      <td style="width:70px">${m.segments}</td><td style="width:70px">${m.extracts}</td>
+    </tr>`).join('')
+}
+
+async function loadExtracts() {
+  const kinds = ['task','decision','risk','question','obligation']
+  $('#kfilters').innerHTML = ['все', ...kinds].map((k) => {
+    const val = k === 'все' ? null : k
+    return `<button class="${currentKind === val ? 'on' : ''}" onclick="setKind(${val ? `'${val}'` : 'null'})">${k}</button>`
+  }).join('')
+  const url = `/api/extracts?tenant=${tenant()}&status=proposed${currentKind ? `&kind=${currentKind}` : ''}`
+  const rows = await api(url)
+  $('#exlist').innerHTML = rows.map((e) => `
+    <div class="ex"><span class="kind ${e.kind}">${e.kind}</span>
+      <div class="body"><div>${esc(e.text)}</div>
+        <div class="meta">${esc(e.meeting ?? '')} · ${(e.started_at ?? '').slice(0,10)} · conf ${e.confidence.toFixed(2)}</div></div>
+      <div style="display:flex; gap:6px; align-items:flex-start">
+        <button class="ok" onclick="act('${e.id}','accept',this)">✓</button>
+        <button class="no" onclick="act('${e.id}','reject',this)">×</button>
+      </div></div>`).join('') || '<div class="empty">пусто</div>'
+}
+
+function setKind(k) { currentKind = k; loadExtracts() }
+
+async function act(id, action, btn) {
+  btn.disabled = true
+  await fetch('/api/extract', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ id, action }) })
+  btn.closest('.ex').style.opacity = '.35'
+}
+
+async function loadReview() {
+  const rows = await api('/api/review')
+  const tab = document.querySelector('.tabs button[data-tab="review"]')
+  tab.textContent = rows.length ? `Разбор (${rows.length})` : 'Разбор'
+  $('#reviewlist').innerHTML = rows.map((m) => `
+    <div class="ex">
+      <div class="body">
+        <div><strong>${esc(m.title ?? '—')}</strong>
+          <span class="muted">${(m.started_at ?? '').slice(0,10)} · ${esc(m.platform ?? '—')} · ${m.segments} сегментов</span></div>
+        <div class="meta">почему вопрос: ${esc(m.attribution_reason ?? '')}</div>
+        ${m.suggestion_tenant ? `<div class="meta">ближайшее предложение: <b>${esc(m.suggestion_tenant)}</b> — ${esc(m.suggestion_reason ?? '')}</div>` : ''}
+      </div>
+      <div style="display:flex; flex-direction:column; gap:6px; min-width:190px">
+        ${m.suggestion_tenant ? `<button class="ok" onclick="assign('${m.id}','${m.suggestion_tenant}',this)">Принять ${esc(m.suggestion_tenant)}</button>` : ''}
+        <select id="t-${m.id}">
+          ${tenantsCache.map((t) => `<option value="${esc(t.id)}" ${t.id === (m.suggestion_tenant ?? '') ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+        </select>
+        <button onclick="assign('${m.id}', document.getElementById('t-${m.id}').value, this)">Назначить</button>
+      </div>
+    </div>`).join('') || '<div class="empty">нечего разбирать — все встречи размечены</div>'
+}
+
+async function assign(id, tenant, btn) {
+  btn.disabled = true
+  await fetch('/api/attribute', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ meetingId: id, tenantId: tenant }),
+  })
+  await loadReview()
+  loadOverview()
+}
+
+let peopleScope = 'tenant'
+
+function setPeopleScope(scope) {
+  peopleScope = scope
+  loadPeople()
+}
+
+async function loadPeople() {
+  $('#pscope-tenant').className = peopleScope === 'tenant' ? 'on' : ''
+  $('#pscope-all').className = peopleScope === 'all' ? 'on' : ''
+  const rows = await api(`/api/people?tenant=${tenant()}&scope=${peopleScope}`)
+  $('#ppl').innerHTML = rows.map((p) => `
+    <tr class="row" onclick="openPerson('${p.id}')"><td>${esc(p.name)}</td><td class="muted">${esc(p.post ?? '—')}</td>
+      <td class="muted">${esc(p.email ?? '—')}</td><td>${p.meetings}</td>
+      <td class="muted">${(p.last_seen ?? '').slice(0,10)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">нет данных</td></tr>'
+
+  const dups = await api(`/api/duplicates?tenant=${tenant()}&scope=${peopleScope}`)
+  $('#dupsbox').hidden = dups.length === 0
+  $('#dups').innerHTML = dups.slice(0, 20).map((d, i) => `
+    <div class="ex"><div class="body"><div>${esc(d.aName)} ↔ ${esc(d.bName)}</div>
+      <div class="meta">${esc(d.reason)}</div></div>
+      <button onclick="mergePeople('${d.a}','${d.b}',this)">Слить</button></div>`).join('')
+}
+
+let kindsCache = null
+async function getKinds() {
+  if (!kindsCache) kindsCache = await api('/api/identity-kinds')
+  return kindsCache
+}
+
+async function openPerson(id) {
+  const d = await api(`/api/person?id=${encodeURIComponent(id)}&tenant=${tenant()}&scope=${peopleScope}`)
+  if (d.error) return
+  const kinds = await getKinds()
+  $('#pn').textContent = d.person.name
+  const ids = d.identities.map((i) => `<div class="seg"><span class="sp">${esc(i.kind)}</span>: ${esc(i.value)}${i.tenant_scope ? ` <span class="muted">(${esc(i.tenant_scope)})</span>` : ''}
+    <a href="#" onclick="removeIdentityUI('${d.person.id}','${esc(i.kind)}','${esc(i.value).replace(/'/g, '')}');return false" class="muted">×</a></div>`).join('')
+  const meets = d.meetings.map((m) => `<div class="seg"><span class="ts">${(m.started_at ?? '').slice(0,10)}</span> ${esc(m.title ?? '—')} <span class="muted">· ${esc(m.tenant_id ?? '—')}</span></div>`).join('')
+  const options = kinds.map((k) => `<option value="${k.kind}" data-scope="${k.scope}">${esc(k.title)} (${k.kind})</option>`).join('')
+  const tags = (d.tags ?? []).map((t) => `<span class="kind task" style="margin-right:6px">${esc(t.tag)}
+    <a href="#" onclick="personTag('${d.person.id}','${esc(t.tag)}',true);return false" class="muted">×</a></span>`).join('')
+  const notes = (d.notes ?? []).map((n) => `<div class="ex"><span class="kind ${n.kind === 'impression' ? 'risk' : 'obligation'}">${n.kind === 'impression' ? 'впечатление' : 'факт'}</span>
+    <div class="body"><div>${esc(n.text)}</div><div class="meta">${(n.created_at ?? '').slice(0,10)}${n.tenant_id ? ' · ' + esc(n.tenant_id) : ''}
+      <a href="#" onclick="removeNoteUI('${d.person.id}','${n.id}');return false" class="muted">×</a></div></div></div>`).join('')
+  const obligs = (d.obligations ?? []).map((o) => `<div class="seg"><span class="sp">${esc(o.direction)}</span> ${esc(o.what)}
+    <span class="muted">${o.due ? '· ' + esc(o.due.slice(0,10)) : ''} · ${esc(o.status)}</span></div>`).join('')
+
+  $('#pbody').innerHTML = `
+    <div style="margin-bottom:12px"><span class="muted">Должность:</span> ${esc(d.person.post ?? '—')}
+      ${d.person.org_domain ? ` · <span class="muted">${esc(d.person.org_domain)}</span>` : ''}</div>
+    <h3 class="muted">Идентичности</h3>${ids || '<div class="muted">нет</div>'}
+    <div style="display:flex; gap:6px; margin:8px 0 14px; flex-wrap:wrap">
+      <select id="ik-kind">${options}</select>
+      <input id="ik-value" placeholder="значение" style="flex:1; min-width:180px" />
+      <select id="ik-scope">
+        <option value="">глобально</option>
+        <option value="alfa">alfa</option>
+        <option value="develonica">develonica</option>
+        <option value="business">business</option>
+        <option value="personal">personal</option>
+      </select>
+      <button onclick="addIdentityUI('${d.person.id}')">Добавить</button>
+      <button onclick="newKind('${d.person.id}')" title="завести новый вид идентичности">＋ вид</button>
+    </div>
+
+    <h3 class="muted">Теги</h3>
+    <div style="margin-bottom:6px">${tags || '<span class="muted">нет</span>'}</div>
+    <div style="display:flex; gap:6px; margin-bottom:14px">
+      <input id="tg-value" placeholder="тег" style="flex:1" onkeydown="if(event.key==='Enter')personTag('${d.person.id}')" />
+      <button onclick="personTag('${d.person.id}')">Добавить тег</button>
+    </div>
+
+    <h3 class="muted">Заметки</h3>
+    ${notes || '<div class="muted" style="margin-bottom:6px">пока нет</div>'}
+    <div style="display:flex; gap:6px; margin:8px 0 16px; flex-wrap:wrap">
+      <input id="pn-text" placeholder="что запомнить" style="flex:1; min-width:220px" />
+      <select id="pn-kind"><option value="fact">факт</option><option value="impression">впечатление</option></select>
+      <button onclick="addNote('${d.person.id}')">Записать</button>
+    </div>
+
+    <h3 class="muted">Обязательства</h3>${obligs || '<div class="muted">нет</div>'}
+
+    <h3 class="muted" style="margin-top:14px">Встречи (${d.meetings.length})</h3>${meets || '<div class="muted">нет</div>'}
+    <div class="row" style="margin-top:16px"><button onclick="deletePersonUI('${d.person.id}')">удалить человека</button></div>`
+  $('#pdlg').showModal()
+}
+
+async function personTag(personId, tag, remove) {
+  const value = tag ?? $('#tg-value').value
+  if (!value) return
+  await fetch('/api/person/tag', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ personId, tag: value, remove: Boolean(remove) }),
+  })
+  $('#pdlg').close()
+  openPerson(personId)
+}
+
+async function addNote(personId) {
+  const text = $('#pn-text').value.trim()
+  if (!text) return
+  await fetch('/api/person/note', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ personId, text, kind: $('#pn-kind').value }),
+  })
+  $('#pdlg').close()
+  openPerson(personId)
+}
+
+async function newKind(personId) {
+  const kind = prompt('Код вида (латиница, например skype):')
+  if (!kind) return
+  const title = prompt('Название вида:') || kind
+  const global = confirm('Глобальный вид? OK — общий для всех тенантов, Отмена — в пределах тенанта')
+  await fetch('/api/identity-kind', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ kind, title, scope: global ? 'global' : 'tenant' }),
+  })
+  kindsCache = null
+  $('#pdlg').close()
+  openPerson(personId)
+}
+
+async function removeIdentityUI(personId, kind, value) {
+  await fetch('/api/person/identity/remove', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ personId, kind, value }),
+  })
+  openPerson(personId)
+}
+
+async function removeNoteUI(personId, noteId) {
+  await fetch('/api/person/note/remove', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: noteId }),
+  })
+  openPerson(personId)
+}
+
+let currentAttachmentTask = ''
+
+async function openAttachments(taskId) {
+  currentAttachmentTask = taskId
+  await refreshAttachments()
+  document.getElementById('adlg').showModal()
+}
+
+async function refreshAttachments() {
+  const rows = await (await fetch('/api/tasks/attachments?tenant=' + encodeURIComponent(tenant()) + '&taskId=' + encodeURIComponent(currentAttachmentTask))).json()
+  document.getElementById('alist').innerHTML = rows.length
+    ? rows.map((a) => `<div class="row"><a href="/api/tasks/attachment?id=${encodeURIComponent(a.id)}">${esc(a.name)}</a><span class="muted">${a.size} Б</span></div>`).join('')
+    : '<div class="muted">файлов нет</div>'
+}
+
+async function uploadAttachment() {
+  const input = document.getElementById('afile')
+  if (!input.files || input.files.length === 0) return alert('выбери файл')
+  const form = new FormData()
+  form.append('file', input.files[0])
+  const res = await fetch('/api/tasks/attach?tenant=' + encodeURIComponent(tenant()) + '&taskId=' + encodeURIComponent(currentAttachmentTask), {
+    method: 'POST', body: form,
+  })
+  const data = await res.json()
+  if (data.error) return alert(data.error)
+  input.value = ''
+  refreshAttachments()
+}
+
+async function createPersonUI() {
+  const name = document.getElementById('np-name').value.trim()
+  const email = document.getElementById('np-email').value.trim()
+  if (!name) return alert('нужно имя')
+  const res = await fetch('/api/person/create?tenant=' + encodeURIComponent(tenant()), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, email }),
+  })
+  const data = await res.json()
+  if (data.error) alert(data.error)
+  document.getElementById('np-name').value = ''
+  document.getElementById('np-email').value = ''
+  loadPeople()
+}
+
+async function deletePersonUI(id) {
+  if (!confirm('Удалить человека? Если он участвует во встречах или задачах, удаление запрещено.')) return
+  const res = await fetch('/api/person/delete?tenant=' + encodeURIComponent(tenant()), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  const data = await res.json()
+  if (data.error) return alert(data.error)
+  document.getElementById('pdlg').close()
+  loadPeople()
+}
+
+async function editTaskUI(id) {
+  const title = prompt('Новое название задачи')
+  if (title === null) return
+  const due = prompt('Срок (ГГГГ-ММ-ДД) или пусто', '')
+  await fetch('/api/tasks/update?tenant=' + encodeURIComponent(tenant()), {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id, title: title || undefined, due: due || undefined }),
+  })
+  loadTasks()
+}
+
+async function deleteTaskUI(id) {
+  if (!confirm('Удалить задачу безвозвратно?')) return
+  await fetch('/api/tasks/delete?tenant=' + encodeURIComponent(tenant()), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  loadTasks()
+}
+
+async function testConnector(id) {
+  const res = await fetch('/api/connectors/test?tenant=' + encodeURIComponent(tenant()), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  const data = await res.json()
+  alert(data.error ? data.error : (data.ready ? `готов: ${data.title}` : `не готов: ${data.problem}`))
+}
+
+async function removeConnectorUI(id) {
+  if (!confirm(`Удалить коннектор ${id}?`)) return
+  await fetch('/api/connectors/remove', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+  })
+  loadConnectors()
+}
+
+async function addIdentityUI(personId) {
+  const kind = $('#ik-kind').value
+  const value = $('#ik-value').value.trim()
+  if (!value) return
+  const scope = $('#ik-scope').value
+  await fetch('/api/person/identity', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ personId, kind, value, scope }),
+  })
+  $('#pdlg').close()
+  openPerson(personId)
+}
+
+async function mergePeople(a, b, btn) {
+  if (!confirm('Слить этих людей в одного? Действие необратимо: второй человек исчезнет, его идентичности перейдут первому.')) return
+  btn.disabled = true
+  await fetch('/api/person/merge', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ source: a, target: b }),
+  })
+  await loadPeople()
+}
+
+async function openMeeting(id) {
+  const d = await api(`/api/meeting?id=${id}`)
+  if (!d) return
+  $('#dt').textContent = d.meeting.title ?? 'встреча'
+  $('#dm').textContent = `${(d.meeting.started_at ?? '').slice(0,16).replace('T',' ')} · ${d.segments.length} сегментов`
+  $('#dparts').innerHTML = (d.participants ?? []).length
+    ? d.participants.map((p) => `<div class="seg"><span class="sp">${esc(p.displayName)}</span>${p.post ? ' · ' + esc(p.post) : ''}${p.email ? ' · <span class="muted">' + esc(p.email) + '</span>' : ''}</div>`).join('')
+    : '<div class="muted">профили участников не записаны</div>'
+  $('#dsegs').innerHTML = d.segments.map((s) => `
+    <div class="seg"><span class="ts">${Math.round(s.start_sec)}s</span><span class="sp">${esc(s.speaker_raw)}:</span> ${esc(s.text)}</div>`).join('')
+  $('#dexs').innerHTML = d.extracts.map((e) => `
+    <div class="ex"><span class="kind ${e.kind}">${e.kind}</span>
+      <div class="body"><div>${esc(e.text)}</div>
+        <div class="meta">conf ${e.confidence.toFixed(2)} · ${e.status}</div></div>
+      ${e.status === 'proposed' ? `<div style="display:flex;gap:6px">
+        <button class="ok" onclick="act('${e.id}','accept',this)">✓</button>
+        <button class="no" onclick="act('${e.id}','reject',this)">×</button></div>` : ''}</div>`).join('') || '<div class="empty">нет извлечений</div>'
+  $('#dlg').showModal()
+}
+
+function runTabSearch() { const q = $('#search-query').value.trim(); if (q) runSearch(q) }
+
+let SEARCH_HISTORY = []
+
+try { SEARCH_HISTORY = JSON.parse(localStorage.getItem('memorySearchHistory') || '[]') } catch { SEARCH_HISTORY = [] }
+
+if (!Array.isArray(SEARCH_HISTORY)) SEARCH_HISTORY = []
+
+const SEARCH_STOP = new Set(['что','как','кто','где','когда','почему','зачем','про','для','или','нам','надо','нужно','было','были','есть','какие','какой','какая','говорили','сказали','обсуждали','решили','память','компании','встрече','встречах'])
+
+function searchTerms(q) {
+  return q.toLowerCase().replace(/[?.,!;:()"']/g, ' ').split(/\s+/).filter((x) => x.length >= 4 && !SEARCH_STOP.has(x))
+}
+
+function saveSearchHistory(q) {
+  SEARCH_HISTORY = [q, ...SEARCH_HISTORY.filter((x) => x !== q)].slice(0, 8)
+  localStorage.setItem('memorySearchHistory', JSON.stringify(SEARCH_HISTORY))
+}
+
+function renderSearchHistory() {
+  const box = $('#search-history-box')
+  const list = $('#search-history')
+  if (!box || !list) return
+  box.hidden = SEARCH_HISTORY.length === 0
+  list.innerHTML = SEARCH_HISTORY.map((q, i) => `<button style="margin:4px 6px 4px 0" onclick="runSearchHistory(${i})">${esc(q)}</button>`).join('')
+}
+
+function runSearchHistory(i) {
+  const q = SEARCH_HISTORY[i]
+  if (!q) return
+  $('#search-query').value = q
+  runSearch(q)
+}
+
+function runTabSearch() {
+  const q = $('#search-query').value.trim()
+  if (q) runSearch(q)
+}
+
+async function runSearch(queryOverride) {
+  const q = String(queryOverride ?? $('#q').value).trim()
+  if (!q) return
+  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === 'search'))
+  for (const id of ['overview','meetings','extracts','search']) $('#' + id).hidden = id !== 'search'
+  $('#hits').innerHTML = '<div class="loading">ищу…</div>'
+  $('#search-answer-box').hidden = false
+  $('#search-answer').textContent = 'Ищу в расшифровках…'
+  const ex = $('#expand').classList.contains('on') ? '&expand=1' : ''
+  const variants = [q, ...searchTerms(q)]
+  let hits = []
+  let used = q
+  for (const v of variants) {
+    const found = await api(`/api/search?tenant=${tenant()}&q=${encodeURIComponent(v)}${ex}`)
+    if (Array.isArray(found) && found.length) { hits = found; used = v; break }
+  }
+  const snippets = hits.slice(0, 3).map((h) => `${h.speaker ?? 'Спикер'}: ${h.text}`).join(' ')
+  $('#search-answer').innerHTML = hits.length
+    ? `По запросу «${esc(q)}» нашлось ${hits.length} фрагментов. ${esc(snippets)}`
+    : `По запросу «${esc(q)}» в расшифровках пока ничего не нашлось.`
+  $('#hits').innerHTML = hits.map((h) => `
+    <div class="hit"><div class="meta">${esc(h.meetingTitle ?? '')} · ${esc(h.speaker ?? '')} · ${esc((h.via || []).join('+'))}</div>
+      <div>${esc(h.text)}</div></div>`).join('') || '<div class="empty">ничего не найдено</div>'
+  saveSearchHistory(q)
+  renderSearchHistory()
+}
+
+$('#expand').onclick = (e) => { e.target.classList.toggle('on'); if ($('#q').value.trim()) runSearch() }
+async function refreshBell() {
+  try {
+    const state = await api('/api/notifications')
+    const bell = $('#bell')
+    bell.textContent = state.paused ? '🔕' : '🔔'
+    bell.title = state.paused ? `напоминания на паузе ещё ${Math.max(1, Math.round((new Date(state.until).getTime() - Date.now()) / 60000))} мин` : 'напоминания включены'
+    bell.classList.toggle('on', Boolean(state.paused))
+  } catch {
+    /* сервер недоступен — не ломаем интерфейс */
+  }
+}
+
+$('#bell').onclick = async () => {
+  const state = await api('/api/notifications')
+  if (state.paused) {
+    await fetch('/api/notifications/resume', { method: 'POST' })
+    refreshBell()
+    return
+  }
+  const answer = prompt('На сколько минут поставить напоминания на паузу?', '60')
+  if (answer === null) return
+  const minutes = Number(answer)
+  if (!Number.isFinite(minutes) || minutes <= 0) return alert('нужно число минут')
+  await fetch('/api/notifications/pause', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ minutes }),
+  })
+  refreshBell()
+}
+
+initTenants().finally(() => {
+  loadOverview(); loadMeetings(); loadExtracts(); loadReview(); refreshBell()
+  const initialTab = location.hash.slice(1)
+  if (initialTab.startsWith('person=')) {
+    document.querySelector('.tabs button[data-tab="people"]')?.click()
+    openPerson(decodeURIComponent(initialTab.slice(7)))
+  } else if (['overview','meetings','tasks','extracts','review','people','connectors','demo','calendar','search'].includes(initialTab)) {
+    document.querySelector(`.tabs button[data-tab="${initialTab}"]`)?.click()
+  }
+})
+</script>
+<button id="chat-fab" title="Спросить помощника">💬</button>
+<div id="chat-panel">
+  <div class="chead"><span>Помощник</span><button id="chat-close">×</button></div>
+  <div id="chat-log"></div>
+  <div class="cinput">
+    <textarea id="chat-text" rows="2" placeholder="Спроси или дай задачу…"></textarea>
+    <button id="chat-send">→</button>
+  </div>
+</div>
+<script>
+  const chatLog = document.getElementById('chat-log')
+  const chatText = document.getElementById('chat-text')
+  function chatAppend(role, text) {
+    const div = document.createElement('div')
+    div.className = 'cmsg ' + role
+    div.textContent = text
+    chatLog.appendChild(div)
+    chatLog.scrollTop = chatLog.scrollHeight
+    return div
+  }
+  document.getElementById('chat-fab').onclick = () => document.getElementById('chat-panel').classList.toggle('open')
+  document.getElementById('chat-close').onclick = () => document.getElementById('chat-panel').classList.remove('open')
+  async function chatSend() {
+    const text = chatText.value.trim()
+    if (!text) return
+    chatText.value = ''
+    chatAppend('me', text)
+    const pending = chatAppend('bot', 'думаю…')
+    try {
+      const res = await fetch('/api/chat?tenant=' + encodeURIComponent(document.getElementById('tenant').value), {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }),
+      })
+      const data = await res.json()
+      pending.textContent = data.answer || data.error || 'не получилось'
+    } catch (e) {
+      pending.textContent = 'ошибка связи: ' + e.message
+    }
+    chatLog.scrollTop = chatLog.scrollHeight
+  }
+  document.getElementById('chat-send').onclick = chatSend
+  chatText.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); chatSend() }
+  })
+</script>
+</body>
+</html>
+
+

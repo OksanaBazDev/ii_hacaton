@@ -1,0 +1,17 @@
+[
+  {
+    "name": "exchange",
+    "command": "exchange-mcp-server",
+    "args": [],
+    "env": { "EXCHANGE_OWA_URL": "https://owa.example.com" }
+  },
+  {
+    "name": "jira-alfa",
+    "command": "java",
+    "args": [
+      "-jar",
+      "C:\\Users\\IKotelnikov\\Desktop\\Projects\\jira-mcp\\mcp\\target\\jira-mcp-1.0.0-SNAPSHOT-shaded.jar"
+    ],
+    "env": {}
+  }
+]

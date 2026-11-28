@@ -1,0 +1,10 @@
+﻿const fs = require('fs')
+const src = fs.readFileSync('vendor/avatar-demo/static/simli.esm.js', 'utf8')
+const start = src.indexOf('export{')
+if (start < 0) throw new Error('no export')
+const end = src.indexOf('};', start)
+const body = src.slice(start + 'export{'.length, end)
+const pairs = body.split(',').map((s) => s.trim()).map((s) => s.split(/\s+as\s+/)).map(([local, exported]) => `${exported} : ${local}`)
+const out = src.slice(0, start) + `window.__Simli = { ${pairs.join(', ')} };\n`
+fs.writeFileSync('C:/Users/IKotelnikov/Desktop/Projects/meeting-recorder/clients/ktalk-extension/simli-client.js', out)
+console.log('wrote', out.length, pairs.join(' | '))

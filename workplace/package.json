@@ -1,0 +1,33 @@
+{
+  "name": "workplace",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "РџСЂРѕС‚РѕС‚РёРї СЏРґСЂР° СЂР°Р±РѕС‡РµРіРѕ РјРµСЃС‚Р°: SQLite + FTS5 + sqlite-vec",
+  "scripts": {
+    "cli": "node src/cli.ts",
+    "test": "node scripts/smoke.ts",
+    "typecheck": "tsc --noEmit",
+    "check": "tsc --noEmit && node --test tests/all.test.ts",
+    "test:unit": "node --test tests/unit",
+    "test:contract": "node --test tests/contract",
+    "test:int": "node --test tests/all-int.test.ts",
+    "test:e2e": "node --test tests/e2e",
+    "test:metrics": "node tests/metrics/run.ts",
+    "check:ui": "node scripts/ui-coverage.ts",
+    "e2e:ui": "node --env-file=.env tests/e2e/ui-scenarios.ts",
+    "avatar:renderer": "node --env-file=.env scripts/avatar-renderer.ts"
+  },
+  "dependencies": {
+    "@openai/agents": "^0.22.0",
+    "better-sqlite3": "^13.2.0",
+    "sqlite-vec": "^0.1.9",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^24.0.0",
+    "playwright-core": "^1.65.1",
+    "typescript": "^5.9.0"
+  }
+}

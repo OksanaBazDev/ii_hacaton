@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1480" height="460" viewBox="0 0 1480 460">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrL" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/>
+    </marker>
+    <style>.t{font-family:"Segoe UI",Arial,sans-serif;fill:#0f172a}</style>
+  </defs>
+  <rect width="1480" height="460" fill="#ffffff"/>
+  <text x="40" y="52" class="t" font-size="28" font-weight="700">Агент встреч</text>
+  <text x="40" y="80" class="t" font-size="14" fill="#64748b">Присутствие или бот → транскрибация → входной канал разбора; roadmap за рамками итерации</text>
+  <g>
+    <rect x="40" y="140" width="220" height="100" rx="12" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+    <text x="58" y="174" font-size="16" font-weight="600" fill="#0f172a">Идём сами</text>
+    <text x="58" y="202" font-size="13" fill="#475569">присутствуем лично</text>
+  </g>
+<g>
+    <rect x="40" y="290" width="220" height="100" rx="12" fill="#fff7ed" stroke="#f97316" stroke-width="2"/>
+    <text x="58" y="324" font-size="16" font-weight="600" fill="#0f172a">Отправляем бота</text>
+    <text x="58" y="352" font-size="13" fill="#475569">по таймеру</text><text x="58" y="371" font-size="13" fill="#475569">вместо человека</text>
+  </g>
+<g>
+    <rect x="340" y="185" width="280" height="160" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+    <text x="358" y="219" font-size="16" font-weight="600" fill="#0f172a">Транскрибация</text>
+    <text x="358" y="247" font-size="13" fill="#475569">GigaAM, на лету</text><text x="358" y="266" font-size="13" fill="#475569">диаризация по спикерам</text><text x="358" y="285" font-size="13" fill="#475569">куски ~3:30</text>
+  </g>
+<g>
+    <rect x="690" y="200" width="260" height="130" rx="12" fill="#f8fafc" stroke="#0f172a" stroke-width="2"/>
+    <text x="708" y="234" font-size="16" font-weight="600" fill="#0f172a">Входной канал</text>
+    <text x="708" y="262" font-size="13" fill="#475569">тот же разбор,</text><text x="708" y="281" font-size="13" fill="#475569">что и для писем</text>
+  </g>
+<g>
+    <rect x="1020" y="120" width="420" height="260" rx="12" fill="#ffffff" stroke="#94a3b8" stroke-width="2" stroke-dasharray="7 5"/>
+    <text x="1038" y="154" font-size="16" font-weight="600" fill="#0f172a">Roadmap (не в этой итерации)</text>
+    <text x="1038" y="182" font-size="13" fill="#475569">анализ в реальном времени и реакции</text><text x="1038" y="201" font-size="13" fill="#475569">подсказки из базы знаний</text><text x="1038" y="220" font-size="13" fill="#475569">уведомление «тебя требуют» в Telegram</text><text x="1038" y="239" font-size="13" fill="#475569">общение через аватара</text><text x="1038" y="258" font-size="13" fill="#475569">ответы на вопросы на встрече</text>
+  </g>
+  <path d="M260,190 L300,190 L300,240 L336,240" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M260,340 L300,340 L300,290 L336,290" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M620,265 L686,265" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M950,265 L1016,265" fill="none" stroke="#475569" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arr)"/>
+</svg>

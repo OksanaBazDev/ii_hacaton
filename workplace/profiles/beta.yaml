@@ -1,0 +1,15 @@
+﻿name: Второй руководитель
+role: Директор по развитию
+goals:
+  - Запустить партнёрский канал
+  - Сократить срок ответа клиентам
+neverWithoutApproval:
+  - деньги и бюджеты
+  - кадры
+autoAllowed:
+  - перенос внутренних встреч
+  - отказ от рассылок
+channels:
+  approvals: telegram
+  reports: telegram
+style: коротко, по делу

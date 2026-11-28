@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1760" height="900" viewBox="0 0 1760 900">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+    <marker id="arrL" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/></marker>
+  </defs>
+  <rect width="1760" height="900" fill="#ffffff"/>
+  <text x="40" y="46" font-family="Segoe UI,Arial" font-size="24" font-weight="700" fill="#0f172a">Рабочее место: что есть сейчас</text>
+  <text x="40" y="72" font-family="Segoe UI,Arial" font-size="13" fill="#64748b">Слои: внешние системы → коннекторы → ядро → интерфейсы → одна база. 2026-11-26</text>
+  <g><rect x="30" y="100" width="250" height="70" rx="10" fill="#fdf2f8" stroke="#db2777" stroke-width="2"/>
+  <text x="44" y="128" font-size="14" font-weight="600" fill="#0f172a">Exchange (EWS)</text><text x="44" y="152" font-size="12" fill="#475569">почта и календарь</text></g>
+<g><rect x="310" y="100" width="210" height="70" rx="10" fill="#fdf2f8" stroke="#db2777" stroke-width="2"/>
+  <text x="324" y="128" font-size="14" font-weight="600" fill="#0f172a">Telegram</text><text x="324" y="152" font-size="12" fill="#475569">бот и кнопки</text></g>
+<g><rect x="550" y="100" width="220" height="70" rx="10" fill="#fdf2f8" stroke="#db2777" stroke-width="2"/>
+  <text x="564" y="128" font-size="14" font-weight="600" fill="#0f172a">Jira Альфа</text><text x="564" y="152" font-size="12" fill="#475569">закрытый контур</text></g>
+<g><rect x="800" y="100" width="250" height="70" rx="10" fill="#fdf2f8" stroke="#db2777" stroke-width="2"/>
+  <text x="814" y="128" font-size="14" font-weight="600" fill="#0f172a">Jira + Confluence Девелоники</text><text x="814" y="152" font-size="12" fill="#475569">DVLENGEXL, DTCQ</text></g>
+<g><rect x="1080" y="100" width="220" height="70" rx="10" fill="#fdf2f8" stroke="#db2777" stroke-width="2"/>
+  <text x="1094" y="128" font-size="14" font-weight="600" fill="#0f172a">Шлюз LLM :3461</text><text x="1094" y="152" font-size="12" fill="#475569">k3, эмбеддинги</text></g>
+<g><rect x="30" y="220" width="250" height="80" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+  <text x="44" y="248" font-size="14" font-weight="600" fill="#0f172a">mail bridge</text><text x="44" y="272" font-size="12" fill="#475569">docker exec, EWS</text><text x="44" y="289" font-size="12" fill="#475569">20 писем</text></g>
+<g><rect x="310" y="220" width="210" height="80" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+  <text x="324" y="248" font-size="14" font-weight="600" fill="#0f172a">calendar bridge</text><text x="324" y="272" font-size="12" fill="#475569">чтение и запись</text><text x="324" y="289" font-size="12" fill="#475569">EWS</text></g>
+<g><rect x="550" y="220" width="220" height="80" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+  <text x="564" y="248" font-size="14" font-weight="600" fill="#0f172a">Telegram-клиент</text><text x="564" y="272" font-size="12" fill="#475569">send / edit / callback</text><text x="564" y="289" font-size="12" fill="#475569">long polling</text></g>
+<g><rect x="800" y="220" width="250" height="80" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+  <text x="814" y="248" font-size="14" font-weight="600" fill="#0f172a">Atlassian Alfa</text><text x="814" y="272" font-size="12" fill="#475569">docker exec в VPN</text><text x="814" y="289" font-size="12" fill="#475569">REST + basic</text></g>
+<g><rect x="1080" y="220" width="220" height="80" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+  <text x="1094" y="248" font-size="14" font-weight="600" fill="#0f172a">Develonica REST</text><text x="1094" y="272" font-size="12" fill="#475569">powershell.exe</text><text x="1094" y="289" font-size="12" fill="#475569">Schannel против WAF</text></g>
+<g><rect x="1330" y="220" width="170" height="80" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+  <text x="1344" y="248" font-size="14" font-weight="600" fill="#0f172a">MCP-клиент</text><text x="1344" y="272" font-size="12" fill="#475569">stdio JSON-RPC</text><text x="1344" y="289" font-size="12" fill="#475569">инструменты</text></g>
+<g><rect x="30" y="360" width="300" height="120" rx="10" fill="#fff7ed" stroke="#f97316" stroke-width="2"/>
+  <text x="44" y="388" font-size="14" font-weight="600" fill="#0f172a">Приём</text><text x="44" y="412" font-size="12" fill="#475569">source_signal</text><text x="44" y="429" font-size="12" fill="#475569">mail / calendar</text><text x="44" y="446" font-size="12" fill="#475569">дедуп по external_id</text></g>
+<g><rect x="360" y="360" width="380" height="120" rx="10" fill="#fff7ed" stroke="#f97316" stroke-width="2"/>
+  <text x="374" y="388" font-size="14" font-weight="600" fill="#0f172a">Агент</text><text x="374" y="412" font-size="12" fill="#475569">триаж (предохранитель + LLM)</text><text x="374" y="429" font-size="12" fill="#475569">план дня, протокол, раннер</text><text x="374" y="446" font-size="12" fill="#475569">политика, схемы, обучение</text></g>
+<g><rect x="770" y="360" width="380" height="120" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+  <text x="784" y="388" font-size="14" font-weight="600" fill="#0f172a">Домен</text><text x="784" y="412" font-size="12" fill="#475569">задачи, статусы, хуки</text><text x="784" y="429" font-size="12" fill="#475569">интеграции тенантов</text><text x="784" y="446" font-size="12" fill="#475569">телеметрия, Jira-sync</text></g>
+<g><rect x="1180" y="360" width="320" height="120" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+  <text x="1194" y="388" font-size="14" font-weight="600" fill="#0f172a">API и UI</text><text x="1194" y="412" font-size="12" fill="#475569">/api/*, web/index, admin</text><text x="1194" y="429" font-size="12" fill="#475569">Telegram-обработчик</text><text x="1194" y="446" font-size="12" fill="#475569">планировщик</text></g>
+<g><rect x="30" y="540" width="280" height="90" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+  <text x="44" y="568" font-size="14" font-weight="600" fill="#0f172a">Рабочая база</text><text x="44" y="592" font-size="12" fill="#475569">встречи, задачи, люди</text><text x="44" y="609" font-size="12" fill="#475569">канбан и список</text></g>
+<g><rect x="340" y="540" width="280" height="90" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+  <text x="354" y="568" font-size="14" font-weight="600" fill="#0f172a">Админка агента</text><text x="354" y="592" font-size="12" fill="#475569">очередь, черновики, хуки</text><text x="354" y="609" font-size="12" fill="#475569">интеграции, телеметрия</text></g>
+<g><rect x="650" y="540" width="240" height="90" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+  <text x="664" y="568" font-size="14" font-weight="600" fill="#0f172a">Бот</text><text x="664" y="592" font-size="12" fill="#475569">дайджест, кнопки</text><text x="664" y="609" font-size="12" fill="#475569">маршрут по тенанту</text></g>
+<g><rect x="920" y="540" width="240" height="90" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+  <text x="934" y="568" font-size="14" font-weight="600" fill="#0f172a">Планировщик</text><text x="934" y="592" font-size="12" fill="#475569">08:30 / 17:00</text><text x="934" y="609" font-size="12" fill="#475569">очередь агента</text></g>
+<g><rect x="30" y="700" width="1560" height="170" rx="10" fill="#f8fafc" stroke="#0f172a" stroke-width="2"/>
+  <text x="44" y="728" font-size="14" font-weight="600" fill="#0f172a">SQLite: одна база на рабочее место</text><text x="44" y="752" font-size="12" fill="#475569">встречи и сегменты (74 / 20 619) · source_signal · triage_decision · protocol</text><text x="44" y="769" font-size="12" fill="#475569">task + kind/executor/status · external_link · outbox · calendar_event</text><text x="44" y="786" font-size="12" fill="#475569">tenant · tenant_integration · hook · correction · telemetry_event · app_setting</text></g>
+  <path d="M155,170 L155,216" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/><text x="160" y="196" font-size="11" fill="#64748b">EWS</text>
+<path d="M415,170 L415,216" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/><text x="420" y="196" font-size="11" fill="#64748b">Bot API</text>
+<path d="M660,170 L660,216" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/><text x="665" y="196" font-size="11" fill="#64748b">VPN</text>
+<path d="M925,170 L925,216" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/><text x="930" y="196" font-size="11" fill="#64748b">WAF</text>
+<path d="M1190,170 L1190,216" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/><text x="1195" y="196" font-size="11" fill="#64748b">chat/completions</text>
+<path d="M155,300 L155,356" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M415,300 L415,356" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M660,300 L660,356" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M925,300 L925,356" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M1190,300 L1190,356" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M1415,300 L1300,356" fill="none" stroke="#475569" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arr)"/>
+<path d="M180,480 L180,536" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M480,480 L480,536" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M900,480 L900,536" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M1320,480 L1320,536" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M800,630 L800,696" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/><text x="806" y="668" font-size="11" fill="#64748b">чтение и запись</text>
+</svg>

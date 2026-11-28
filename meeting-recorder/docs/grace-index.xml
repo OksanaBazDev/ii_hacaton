@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Canonical crosswalk: requirements ↔ plan steps ↔ verification. Keep in sync with development-plan.xml -->
+<GraceIndex VERSION="1.1.1" SYNC_DATE="2026-10-21">
+  <canonical-spec>tech_task.md</canonical-spec>
+  <development-plan>docs/development-plan.xml</development-plan>
+  <total-steps>145</total-steps>
+  <phases>Phase-0,Phase-1,Phase-2,Phase-3,Phase-4,Phase-5,Phase-AM,Phase-UI,Phase-RT-1,Phase-RT-2,Phase-RW,Phase-KT-0,Phase-KT-1,Phase-KT-2,Phase-KT-3,Phase-KT-4</phases>
+  <core-rework-plan>docs/core-rework-plan.xml</core-rework-plan>
+  <ui-pipeline-plan>docs/ui-pipeline-optimization-plan.xml</ui-pipeline-plan>
+  <rt-transcription-plan>docs/realtime-transcription-plan.xml</rt-transcription-plan>
+  <ktalk-integration-plan>docs/ktalk-integration-plan.xml</ktalk-integration-plan>
+  <ktalk-design-detail>docs/ktalk-design-detail.xml</ktalk-design-detail>
+  <audio-migration>docs/audio-capture-migration.xml</audio-migration>
+  <critical-path>P0-001 → P1-108 → P2-211 → P3-307 → P4-404 → P5-509</critical-path>
+
+  <Phase-0 gate="Gate-Phase-0" steps="P0-001,P0-002,P0-003" />
+  <Phase-1 gate="Gate-Phase-1" steps="P1-101,P1-102,P1-103,P1-104,P1-105,P1-106,P1-107,P1-108" />
+  <Phase-2 gate="Gate-Phase-2" steps="P2-201,P2-202,P2-203,P2-204,P2-205,P2-206,P2-207,P2-208,P2-209,P2-210,P2-211" />
+  <Phase-3 gate="Gate-Phase-3" steps="P3-301,P3-302,P3-303,P3-304,P3-305,P3-306,P3-307,P3-308" />
+  <Phase-4 gate="Gate-Phase-4" steps="P4-401,P4-402,P4-403,P4-404,P4-405,P4-406,P4-407,P4-408,P4-409,P4-410,P4-411,P4-412,P4-413,P4-414,P4-415,P4-416,P4-417,P4-418" />
+  <Phase-5 gate="Gate-Phase-5" steps="P5-501,P5-502,P5-503,P5-504,P5-505,P5-506,P5-507,P5-508,P5-509" />
+  <Phase-AM gate="Gate-AM-3" steps="AM-001,AM-004,AM-101,AM-102,AM-103,AM-201,AM-203,AM-204,AM-304,AM-305,AM-402" />
+  <Phase-UI gate="Gate-Phase-UI" steps="P7-701,P7-702,P7-703,P7-711,P7-712,P7-713,P7-714,P7-721,P7-722,P7-723" />
+  <Phase-RT-1 gate="Gate-Phase-RT-1" steps="P8-800,P8-801,P8-802,P8-811,P8-812,P8-813,P8-821,P8-822,P8-842" vf="VF-RT-001" test-chunk-sec="5" overlap-sec="0"/>
+  <Phase-RT-2 gate="Gate-Phase-RT-2" steps="P8-901,P8-902,P8-903,P8-904,P8-905,P8-906" vf="VF-RT-002" test-chunk-sec="5" overlap-sec="1"/>
+
+  <Phase-RW gate="Gate-Phase-RW" steps="RW-001,RW-101,RW-102,RW-103,RW-104,RW-105,RW-106,RW-201,RW-202,RW-203,RW-204,RW-301,RW-302,RW-303,RW-304,RW-401,RW-501,RW-601,RW-701" supersedes="Phase-AM,Phase-RT-1,Phase-RT-2" />
+
+  <Phase-KT-0 gate="Gate-Phase-KT-0" steps="P9-900,P9-901,P9-902,P9-902b,P9-903,P9-904,P9-905" plan="docs/ktalk-integration-plan.xml" />
+  <Phase-KT-1 gate="Gate-Phase-KT-1" steps="P9-910,P9-911,P9-912,P9-913,P9-914,P9-915,P9-916" vf="VF-KT-1" />
+  <Phase-KT-2 gate="Gate-Phase-KT-2" steps="P9-920,P9-921,P9-922,P9-923" vf="VF-KT-2" />
+  <Phase-KT-3 gate="Gate-Phase-KT-3" steps="P9-930,P9-931,P9-932,P9-933,P9-934" />
+  <Phase-KT-4 gate="Gate-Phase-KT-4" steps="P9-940,P9-941,P9-942,P9-943,P9-944" status="deferred" />
+
+  <UseCaseTraceability>
+    <UC-001 steps="P2-210,P2-208,P3-307,P4-411,P5-509,AM-203,AM-304,P8-811,P8-813" flows="DF-RECORD,DF-TRANSCRIBE,DF-RT-STT" vf="VF-001,VF-RT-001" />
+    <UC-002 steps="P4-407,P4-408,P4-409,P4-412,P4-413" flows="DF-DETECT" vf="VF-002" />
+    <UC-003 steps="P2-207,AM-203" flows="DF-RECORD" vf="VF-003" />
+    <UC-004 steps="P2-210,P3-307,P5-503,P8-811,P8-821" flows="DF-RECORD,DF-TRANSCRIBE,DF-SUMMARIZE,DF-RT-STT" vf="VF-001,VF-RT-001" />
+    <UC-005 steps="P1-101,P1-103,P4-414,P4-415,P5-505" flows="DF-CONFIG" />
+    <UC-006 steps="P4-401,P4-402,P4-405,P4-406" flows="DF-API" vf="VF-004" />
+    <UC-007 steps="P4-417" flows="DF-SERVICE" />
+    <UC-008 steps="P3-308,P5-504,P5-506" flows="DF-TRANSCRIBE,DF-SUMMARIZE" vf="VF-005" />
+    <UC-009 steps="P3-305,P3-306,P4-415" flows="DF-MODEL-DOWNLOAD" />
+    <UC-010 steps="P4-418" flows="DF-RECOVERY" vf="VF-006" />
+  </UseCaseTraceability>
+
+  <ModuleSteps>
+    <M-CONFIG steps="P0-001,P0-002,P1-101,P1-102,P1-103,P7-723" verification="V-M-CONFIG" />
+    <M-STORAGE steps="P1-104,P1-105,P1-106,P1-107" verification="V-M-STORAGE" />
+    <M-IPC steps="P0-003,P1-108" verification="V-M-IPC" />
+    <M-AUDIO steps="P2-201,P2-202,P2-203,AM-201,AM-203,AM-204" verification="V-M-AUDIO-PORTAUDIO" />
+    <M-AUDIO-HELPER steps="AM-101,AM-102,AM-103" verification="V-M-AUDIO-PORTAUDIO" />
+    <M-RECORDER steps="P2-204,P2-205,P2-206,P2-207,P2-208" verification="V-M-RECORDER" />
+    <M-PY-WORKER steps="P0-003,P3-301,P3-302,P3-303,P3-305,P3-306,P5-501,P5-502,P5-503" verification="V-M-PY-WORKER" />
+    <M-MARKDOWN steps="P3-304" verification="V-M-MARKDOWN" />
+    <M-CLI steps="P4-405,P4-406" verification="V-M-CLI" />
+    <M-DETECTOR steps="P4-407,P4-408,P4-409" verification="V-M-DETECTOR" />
+    <M-UI steps="P4-410,P4-411,P4-412,P4-413,P4-414,P4-415,P4-416,P5-505,P5-506,P5-509,P7-701,P7-702,P7-711,P7-714" verification="V-M-UI" />
+    <M-API steps="P4-401,P4-402,P4-403,P4-404,P7-703,P7-712,P7-713,P7-722" verification="V-M-API" />
+    <M-CORE steps="P2-209,P2-210,P2-211,P3-307,P3-308,P5-504,P5-507,P7-721" verification="V-M-CORE" />
+    <M-SERVICE steps="P4-417" verification="V-M-SERVICE" />
+    <M-RECOVERY steps="P4-418" verification="V-M-RECOVERY" />
+  </ModuleSteps>
+
+  <CriticalFlowSteps>
+    <VF-001 steps="P2-208,P3-307,P5-509" />
+    <VF-002 steps="P4-409,P4-412" />
+    <VF-003 steps="P2-207" />
+    <VF-004 steps="P2-211,P4-402" />
+    <VF-005 steps="P5-503,P5-504" />
+    <VF-006 steps="P4-418" />
+  </CriticalFlowSteps>
+</GraceIndex>

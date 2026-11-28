@@ -1,0 +1,21 @@
+[package]
+name = "mr-audio"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mr-config.workspace = true
+serde = { workspace = true, features = ["derive"] }
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+sysinfo = "0.33"
+wasapi = "0.23"
+
+[dev-dependencies]
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+
+[[example]]
+name = "capture_probe"
+path = "examples/capture_probe.rs"

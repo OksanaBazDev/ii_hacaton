@@ -1,0 +1,25 @@
+[package]
+name = "mr-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+mr-audio.workspace = true
+mr-config.workspace = true
+mr-ipc.workspace = true
+mr-recorder.workspace = true
+mr-storage.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+arboard = "3.4"
+serde_json.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+mr-config.workspace = true
+mr-storage.workspace = true
+tempfile = "3.14"
+tokio = { workspace = true, features = ["macros", "rt"] }
+wiremock = "0.6"

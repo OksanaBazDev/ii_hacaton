@@ -1,0 +1,46 @@
+﻿<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Avatar В· РІРёРґРµРѕРїРѕС‚РѕРє</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#0b0d10;color:#e6edf3;font-family:Segoe UI,Arial,sans-serif;display:flex;
+       flex-direction:column;align-items:center;min-height:100vh;padding:18px;gap:14px}
+  h1{font-size:17px;margin:0;font-weight:600}
+  .muted{color:#8b949e;font-size:12.5px;text-align:center;line-height:1.5}
+  .frame{border:1px solid #26303b;border-radius:12px;overflow:hidden;background:#000;width:min(960px,96vw);aspect-ratio:16/9}
+  .frame img{width:100%;height:100%;object-fit:cover;display:block}
+  code{background:#161b22;padding:2px 7px;border-radius:6px;font-size:12px;color:#9cc4ff}
+  .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+  button{background:#161b22;color:#c9d1d9;border:1px solid #26303b;border-radius:8px;padding:8px 14px;cursor:pointer}
+  button:hover{background:#1c2330}
+  input{background:#0b0f14;border:1px solid #26303b;color:#e6edf3;border-radius:8px;padding:8px 10px;width:min(520px,80vw)}
+</style>
+</head>
+<body>
+  <h1>Р’РёРґРµРѕРїРѕС‚РѕРє Р°РІР°С‚Р°СЂР°</h1>
+  <div class="muted">
+    Р­С‚Рѕ РЅР°СЃС‚РѕСЏС‰РёР№ HTTP-РїРѕС‚РѕРє (MJPEG), РµРіРѕ С‡РёС‚Р°РµС‚ Р»СЋР±РѕР№ РїР»РµРµСЂ Рё Р°РіРµРЅС‚:<br>
+    <code>http://127.0.0.1:8770/video.mjpeg</code> В· РєР°РґСЂ: <code>/frame.jpg</code>
+  </div>
+  <div class="frame"><img src="video.mjpeg?overlay=1" alt="stream"></div>
+  <div class="row">
+    <input id="text" placeholder="РўРµРєСЃС‚, РєРѕС‚РѕСЂС‹Р№ РїСЂРѕРёР·РЅРµСЃС‘С‚ Р°РІР°С‚Р°СЂ" value="РџСЂРѕРІРµСЂРєР° РІРёРґРµРѕРїРѕС‚РѕРєР°. РђРІР°С‚Р°СЂ РіРѕРІРѕСЂРёС‚, РїРѕС‚РѕРє РёРґС‘С‚.">
+    <button id="say">РЎРєР°Р·Р°С‚СЊ</button>
+    <button id="stop">РЎС‚РѕРї</button>
+  </div>
+  <div class="muted" id="status"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+$('say').onclick = async () => {
+  const r = await fetch('api/speak', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({text: $('text').value})});
+  const j = await r.json();
+  $('status').textContent = j.ok ? `РѕС‚РїСЂР°РІР»РµРЅРѕ С„СЂР°Р·: ${j.sentences}` : ('РѕС€РёР±РєР°: ' + (j.reason||''));
+};
+$('stop').onclick = async () => { await fetch('api/stop', {method:'POST'}); $('status').textContent = 'РѕСЃС‚Р°РЅРѕРІР»РµРЅРѕ'; };
+</script>
+</body>
+</html>
+

@@ -1,0 +1,43 @@
+[package]
+name = "mr-app"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "mr_app_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "meeting-recorder"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+axum.workspace = true
+mr-api.workspace = true
+mr-audio.workspace = true
+mr-config.workspace = true
+mr-core.workspace = true
+mr-detector.workspace = true
+mr-ipc.workspace = true
+reqwest = { workspace = true, features = ["blocking", "json"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+urlencoding = "2.1"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-opener = "2"
+tauri-plugin-shell = "2"
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+
+[dev-dependencies]
+mr-config.workspace = true
+tempfile = "3.14"
+tokio = { workspace = true, features = ["macros", "rt"] }
+wiremock = "0.6"

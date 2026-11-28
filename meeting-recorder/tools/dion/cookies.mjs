@@ -1,0 +1,10 @@
+﻿const v = await (await fetch('http://127.0.0.1:9333/json/version')).json();
+const ws = new WebSocket(v.webSocketDebuggerUrl); let id=1; const p=new Map();
+ws.onmessage=(e)=>{const m=JSON.parse(e.data); if(m.id&&p.has(m.id)){const x=p.get(m.id);p.delete(m.id);m.error?x.rej(new Error(JSON.stringify(m.error))):x.res(m.result)}};
+await new Promise(r=>ws.onopen=r);
+const call=(method,params={})=>new Promise((res,rej)=>{const i=id++;p.set(i,{res,rej});ws.send(JSON.stringify({id:i,method,params}))});
+const {cookies}=await call('Storage.getCookies');
+const dion=cookies.filter(c=>c.domain.includes('dion.vc'));
+console.log('dion cookies:', dion.length);
+for(const c of dion) console.log(c.domain, c.name, 'expires', c.expires, 'session', c.session);
+ws.close();

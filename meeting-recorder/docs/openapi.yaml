@@ -1,0 +1,302 @@
+openapi: 3.0.3
+info:
+  title: Meeting Recorder Local API
+  description: Localhost REST API (127.0.0.1:17340). Без аутентификации. Спека GRACE — tech_task.md §13.
+  version: 1.0.0
+servers:
+  - url: http://127.0.0.1:17340
+    description: Loopback only
+
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: Статус приложения и Python worker
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /meetings:
+    get:
+      operationId: listMeetings
+      summary: Список встреч из _index.json
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meetings:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MeetingIndexEntry"
+
+  /meetings/{id}:
+    get:
+      operationId: getMeeting
+      summary: meeting.json и пути
+      parameters:
+        - $ref: "#/components/parameters/MeetingId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeetingDetail"
+        "404":
+          description: Встреча не найдена
+
+  /record/start:
+    post:
+      operationId: startRecord
+      summary: Начать запись
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartRecordRequest"
+      responses:
+        "201":
+          description: Запись начата
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StartRecordResponse"
+        "409":
+          description: Уже идёт запись
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConflictResponse"
+        "422":
+          description: |
+            Захват звука не открылся (например, антивирус блокирует доступ к микрофону).
+            Тело: { error: "capture_failed", message: "<текст для пользователя>" }; встреча помечена error.
+
+  /meetings/import:
+    post:
+      operationId: importMeeting
+      summary: WAV-файл как новая встреча (CLI transcribe) — в очередь STT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: { type: string, description: абсолютный путь к WAV }
+                title: { type: string }
+      responses:
+        "202":
+          description: Принято, обработка в фоне
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeetingIdResponse"
+        "400":
+          description: Файл не найден
+
+  /record/pause:
+    post:
+      operationId: pauseRecord
+      summary: Пауза записи
+      responses:
+        "200":
+          description: OK
+        "409":
+          description: Нет активной записи
+
+  /record/resume:
+    post:
+      operationId: resumeRecord
+      summary: Продолжить запись
+      responses:
+        "200":
+          description: OK
+        "409":
+          description: Не на паузе
+
+  /record/stop:
+    post:
+      operationId: stopRecord
+      summary: Остановить запись; склейка и STT — в очереди обработки
+      responses:
+        "202":
+          description: Принято (status finalizing), обработка в фоне; прогресс — GET /health → processing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeetingIdResponse"
+        "409":
+          description: Нет активной записи
+
+  /meetings/{id}/transcribe:
+    post:
+      operationId: transcribeMeeting
+      summary: STT вручную
+      parameters:
+        - $ref: "#/components/parameters/MeetingId"
+      responses:
+        "202":
+          description: Принято
+        "404":
+          description: Не найдено
+
+  /meetings/{id}/summarize:
+    post:
+      operationId: summarizeMeeting
+      summary: LLM summary (transcript не меняется)
+      parameters:
+        - $ref: "#/components/parameters/MeetingId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                template:
+                  type: string
+                  description: Имя YAML-шаблона
+      responses:
+        "202":
+          description: Принято
+        "404":
+          description: Не найдено
+
+  /meetings/{id}/retranscribe:
+    post:
+      operationId: retranscribeMeeting
+      summary: Перетранскрибация из chunks/audio
+      parameters:
+        - $ref: "#/components/parameters/MeetingId"
+      responses:
+        "202":
+          description: Принято
+        "404":
+          description: Не найдено
+
+  /config:
+    get:
+      operationId: getConfig
+      summary: Конфиг (api_key замаскирован)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    put:
+      operationId: putConfig
+      summary: Частичное обновление config.yaml
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Сохранено
+
+components:
+  parameters:
+    MeetingId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        app:
+          type: string
+        worker:
+          type: object
+          properties:
+            status:
+              type: string
+            model_loaded:
+              type: boolean
+
+    MeetingIndexEntry:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        folder:
+          type: string
+        title:
+          type: string
+        status:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    MeetingDetail:
+      type: object
+      properties:
+        meeting:
+          type: object
+          description: Полный meeting.json
+        paths:
+          type: object
+          additionalProperties:
+            type: string
+
+    StartRecordRequest:
+      type: object
+      properties:
+        title:
+          type: string
+        template:
+          type: string
+          description: Шаблон summary для после транскрипции
+
+    StartRecordResponse:
+      type: object
+      required: [id, folder]
+      properties:
+        id:
+          type: string
+          format: uuid
+        folder:
+          type: string
+
+    MeetingIdResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+
+    ConflictResponse:
+      type: object
+      properties:
+        error:
+          type: string
+        active_meeting_id:
+          type: string
+          format: uuid

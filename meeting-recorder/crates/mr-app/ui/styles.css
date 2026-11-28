@@ -1,0 +1,395 @@
+:root {
+  --bg: #0f1419;
+  --surface: #1a2332;
+  --border: #2d3a4d;
+  --text: #e8eef4;
+  --muted: #8b9cb3;
+  --accent: #3d8bfd;
+  --accent-hover: #5ca0ff;
+  --ok: #3dd68c;
+  --warn: #f0b429;
+  --err: #f87171;
+  --pad-x: 1.5rem;
+  --pad-y: 1.25rem;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+body {
+  padding: var(--pad-y) var(--pad-x) calc(var(--pad-y) + 0.5rem);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+h1 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  margin: 0 0 1rem;
+}
+
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 1rem;
+  padding-bottom: 0.25rem;
+}
+
+.tab {
+  padding: 0.5rem 0.75rem;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+
+.tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.panel {
+  display: none;
+  max-width: 100%;
+  padding: 0.25rem 0 0.5rem;
+}
+
+.panel.active {
+  display: block;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 0.35rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+label.checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-bottom: 0.85rem;
+  color: var(--text);
+  font-size: 0.95rem;
+  cursor: pointer;
+  max-width: 100%;
+}
+
+label.checkbox-row input[type="checkbox"] {
+  width: auto;
+  min-width: 1rem;
+  margin: 0.15rem 0 0;
+  flex-shrink: 0;
+}
+
+input:not([type="checkbox"]),
+select,
+textarea {
+  width: 100%;
+  max-width: 100%;
+  padding: 0.5rem 0.65rem;
+  margin-bottom: 0.85rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+}
+
+button.primary {
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  padding: 0.55rem 1.1rem;
+  border-radius: 6px;
+  cursor: pointer;
+  margin-top: 0.25rem;
+}
+
+button.primary:hover {
+  background: var(--accent-hover);
+}
+
+button.secondary {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 0.5rem 1rem;
+  border-radius: 6px;
+  cursor: pointer;
+  margin-right: 0.5rem;
+}
+
+button.primary:disabled,
+button.secondary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+button.secondary.danger {
+  border-color: var(--err);
+  color: var(--err);
+}
+
+button.secondary.danger:hover {
+  background: rgba(248, 113, 113, 0.12);
+}
+
+.models-catalog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.model-card {
+  padding: 0.65rem 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.model-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin-bottom: 0.35rem;
+}
+
+.model-card-title {
+  font-weight: 600;
+  flex: 1;
+  min-width: 0;
+}
+
+.model-card-actions {
+  flex-shrink: 0;
+}
+
+.model-card-actions button {
+  margin: 0;
+}
+
+.model-card-progress {
+  margin-top: 0.5rem;
+}
+
+.model-card-progress .progress-bar {
+  margin-bottom: 0.35rem;
+}
+
+.model-card-progress .progress-log {
+  min-height: 1.5rem;
+  margin: 0;
+}
+
+.model-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.model-badge {
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+}
+
+.badge-ready {
+  background: rgba(61, 214, 140, 0.15);
+  color: var(--ok);
+}
+
+.badge-missing {
+  background: rgba(139, 156, 179, 0.15);
+  color: var(--muted);
+}
+
+.badge-partial {
+  background: rgba(240, 180, 41, 0.15);
+  color: var(--warn);
+}
+
+.badge-loading {
+  background: rgba(61, 139, 253, 0.15);
+  color: var(--accent);
+}
+
+.model-size-hint {
+  color: var(--muted);
+}
+
+input[type="file"] {
+  margin-bottom: 0.85rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.status {
+  margin-top: 0.5rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  word-break: break-word;
+}
+
+.status.ok {
+  color: var(--ok);
+}
+
+.status.warn {
+  color: var(--warn);
+}
+
+.status.err {
+  color: var(--err);
+}
+
+.services-banner {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.85rem;
+}
+
+.services-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-bottom: 0.5rem;
+}
+
+.services-line {
+  display: block;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.services-line code {
+  font-size: 0.8rem;
+}
+
+.services-dot {
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  margin-right: 0.35rem;
+  vertical-align: middle;
+}
+
+.services-dot.on {
+  background: var(--ok);
+}
+
+.services-dot.off {
+  background: var(--err);
+}
+
+.progress-wrap {
+  margin: 0.75rem 0 0.5rem;
+}
+
+.progress-bar {
+  height: 8px;
+  background: var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  border-radius: 4px;
+  transition: width 0.25s ease;
+}
+
+.progress-log {
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  min-height: 2.5rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+#device-list {
+  margin: 0 0 0.85rem;
+  padding-left: 1.25rem;
+}
+
+#device-list li {
+  margin-bottom: 0.35rem;
+}
+
+.actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.5rem;
+}
+
+.footer-actions {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.overlay-body {
+  padding: 1.25rem;
+  text-align: center;
+}
+
+.overlay-body p {
+  margin: 0 0 1rem;
+  color: var(--muted);
+}
+
+.overlay-actions {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: center;
+}
+
+.overlay-actions button {
+  min-width: 120px;
+  padding: 0.6rem 1rem;
+  border-radius: 6px;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.overlay-actions button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}

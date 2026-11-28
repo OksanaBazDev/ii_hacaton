@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="styles.css" />
+    <title>Боты на встречи</title>
+    <style>
+      .ktalk-send { display: flex; gap: 8px; align-items: flex-end; }
+      .ktalk-send label { flex: 1; }
+      .ktalk-list { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+      .ktalk-card { border: 1px solid var(--border, #d0d0d0); border-radius: 8px; padding: 10px 12px; }
+      .ktalk-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+      .ktalk-row b { word-break: break-all; }
+      .ktalk-speaking { color: #1a7f37; font-weight: 600; }
+    </style>
+  </head>
+  <body data-testid="ktalk-root">
+    <h1>Боты на встречи</h1>
+    <section class="panel active">
+      <div class="ktalk-send">
+        <label>Ссылка на встречу
+          <input id="url" placeholder="ссылка Толка, Dion, Телемоста или MTS Link" />
+        </label>
+        <button class="primary" id="send" type="button">Отправить бота</button>
+      </div>
+      <p class="status" id="status">Бот зайдёт на встречу молча и будет писать + расшифровывать. В Dion — одна встреча за раз; в Телемост и MTS Link бот заходит гостем «Ассистент».</p>
+      <div class="ktalk-row" style="margin-top: 6px;">
+        <span class="status">Разовый вход аккаунтом бота (по разу на каждую ВКС):</span>
+        <span>
+          <button class="secondary" id="login" type="button">Войти: Толк</button>
+          <button class="secondary" id="login-dion" type="button">Войти: Dion</button>
+        </span>
+      </div>
+    </section>
+
+    <h2>Активные боты</h2>
+    <div id="list" class="ktalk-list"></div>
+
+    <script src="ktalk.js"></script>
+  </body>
+</html>

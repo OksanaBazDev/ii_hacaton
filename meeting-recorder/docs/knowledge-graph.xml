@@ -1,0 +1,305 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<KnowledgeGraph>
+  <Project NAME="Meeting Recorder" VERSION="1.2.0" grace-index="docs/grace-index.xml">
+    <keywords>meeting-recorder, windows, gigaam, rust, python, markdown</keywords>
+    <annotation>Local-first Windows meeting notes agent. Canonical spec: tech_task.md. Plan: Phase-0..5 + Phase-RW (docs/core-rework-plan.xml).</annotation>
+
+    <M-CONFIG NAME="Config" TYPE="UTILITY" STATUS="done">
+      <implementation-steps>P0-001,P0-002,P1-101,P1-102,P1-103</implementation-steps>
+      <purpose>Загрузка и сохранение config.yaml в portable data directory.</purpose>
+      <path>crates/mr-config/src/lib.rs</path>
+      <depends>нет</depends>
+      <verification-ref>V-M-CONFIG</verification-ref>
+      <annotations>
+        <fn-loadConfig PURPOSE="Читает и валидирует config.yaml" />
+        <fn-saveConfig PURPOSE="Сохраняет config из UI/API" />
+        <type-AppConfig PURPOSE="Структура конфигурации приложения" />
+      </annotations>
+    </M-CONFIG>
+
+    <M-CORE NAME="CoreOrchestrator" TYPE="CORE_LOGIC" STATUS="done">
+      <implementation-steps>P2-209,P2-210,P2-211,RW-302,RW-303</implementation-steps>
+      <purpose>Запись встречи (одна активная сессия) и очередь обработки после записи.</purpose>
+      <path>crates/mr-core/src/lib.rs</path>
+      <depends>M-CONFIG, M-STORAGE, M-RECORDER, M-AUDIO, M-IPC, M-RECOVERY</depends>
+      <verification-ref>V-RW-POST</verification-ref>
+      <annotations>
+        <fn-startRecording PURPOSE="idle→recording; ошибка захвата → встреча error, CoreError::Capture" />
+        <fn-stopRecording PURPOSE="Останов захвата, хвосты чанков, status=finalizing (мс)" />
+        <fn-pauseRecording PURPOSE="recording↔paused" />
+        <fn-PostProcessQueue PURPOSE="Свой поток: finalize → worker job → summary → ready|error; dedup" />
+        <fn-finalizeAudio PURPOSE="chunks → audio/{mic,system,mixed}.wav" />
+        <type-WorkerApi PURPOSE="Абстракция воркера (RealWorker | mock)" />
+        <type-MeetingState PURPOSE="enum статусов встречи" />
+      </annotations>
+      <CrossLink from="M-CORE" to="M-STORAGE" relation="persists-meeting-state" />
+      <CrossLink from="M-CORE" to="M-RECORDER" relation="controls-capture" />
+      <CrossLink from="M-CORE" to="M-IPC" relation="submits-worker-jobs" />
+      <CrossLink from="M-CORE" to="M-RECOVERY" relation="recovery-on-start" />
+    </M-CORE>
+
+    <M-AUDIO NAME="AudioCapture" TYPE="CORE_LOGIC" STATUS="done">
+      <implementation-steps>RW-101,RW-102,RW-103,RW-104,RW-105</implementation-steps>
+      <purpose>In-process WASAPI: mic + loopback устройства вывода по умолчанию → пары кадров 16 kHz; список устройств, preflight, сессии захвата.</purpose>
+      <path>crates/mr-audio/src/lib.rs</path>
+      <depends>M-CONFIG</depends>
+      <verification-ref>V-RW-CAPTURE</verification-ref>
+      <annotations>
+        <fn-LiveCapture PURPOSE="start(config, IngestFn) / stop; один поток опроса mic+loopback, переоткрытие устройств" />
+        <fn-CaptureStream PURPOSE="Один WASAPI-поток (shared polling, mix-формат) → mono f32 16 kHz" />
+        <fn-Resampler PURPOSE="Windowed-sinc ресемплер с таблицей фаз" />
+        <fn-FramePairer PURPOSE="Пары кадров по часам mic; zero-fill молчащего loopback" />
+        <fn-preflight PURPOSE="Короткое открытие mic и loopback; CaptureBlocked → русское сообщение" />
+        <fn-listDevices PURPOSE="Устройства записи/вывода без внешних процессов" />
+        <fn-activeCaptureSessions PURPOSE="Процессы с активной сессией захвата (для детектора)" />
+        <type-AudioError PURPOSE="CaptureBlocked | DeviceNotFound | DeviceLost | Device" />
+      </annotations>
+    </M-AUDIO>
+
+    <M-AUDIO-HELPER NAME="CaptureHelper" TYPE="SCRIPT" STATUS="removed">
+      <implementation-steps>AM-101,AM-102,AM-103</implementation-steps>
+      <purpose>Удалён в Phase-RW (RW-105): Python/PortAudio-помощник заменён in-process WASAPI.</purpose>
+      <path>—</path>
+      <depends>—</depends>
+      <verification-ref>—</verification-ref>
+    </M-AUDIO-HELPER>
+
+    <M-RECORDER NAME="Recorder" TYPE="CORE_LOGIC" STATUS="done">
+      <implementation-steps>P2-204,P2-205,P2-206,P2-207,P2-208</implementation-steps>
+      <purpose>Rolling chunks, pause/resume, финализация wav.</purpose>
+      <path>crates/mr-recorder/src/lib.rs</path>
+      <depends>M-AUDIO, M-STORAGE, M-CONFIG</depends>
+      <verification-ref>V-M-RECORDER</verification-ref>
+      <annotations>
+        <fn-writeChunk PURPOSE="Пишет chunk mic/system" />
+        <fn-finalizeAudio PURPOSE="Склеивает chunks в audio/*.wav" />
+        <fn-pause PURPOSE="Останавливает запись чанков" />
+      </annotations>
+      <CrossLink from="M-RECORDER" to="M-AUDIO" relation="reads-pcm" />
+      <CrossLink from="M-RECORDER" to="M-STORAGE" relation="writes-chunk-paths" />
+    </M-RECORDER>
+
+    <M-DETECTOR NAME="MeetingDetector" TYPE="CORE_LOGIC" STATUS="done">
+      <implementation-steps>P4-407,P4-408,P4-409,RW-501</implementation-steps>
+      <purpose>Автомат детекции звонка: процесс держит mic ≥ N с → Offer / AutoStart; snooze по pid до завершения процесса.</purpose>
+      <path>crates/mr-detector/src/lib.rs</path>
+      <depends>M-CONFIG</depends>
+      <verification-ref>V-M-DETECTOR</verification-ref>
+      <annotations>
+        <fn-tick PURPOSE="1 Гц: (MicUser[], recording, alive) → Option&lt;DetectorAction&gt;" />
+        <fn-snooze PURPOSE="Не предлагать, пока процесс жив" />
+        <type-DetectorAction PURPOSE="Offer(MicUser) | AutoStart(MicUser)" />
+      </annotations>
+      <CrossLink from="M-DETECTOR" to="M-AUDIO" relation="fed-by-capture-sessions" />
+    </M-DETECTOR>
+
+    <M-STORAGE NAME="MeetingStorage" TYPE="DATA_LAYER" STATUS="done">
+      <implementation-steps>P1-104,P1-105,P1-106,P1-107</implementation-steps>
+      <purpose>meeting.json, _index.json, пути папок встречи.</purpose>
+      <path>crates/mr-storage/src/lib.rs</path>
+      <depends>M-CONFIG</depends>
+      <verification-ref>V-M-STORAGE</verification-ref>
+      <annotations>
+        <fn-createMeeting PURPOSE="Создаёт каталог и meeting.json" />
+        <fn-updateStatus PURPOSE="Обновляет status и timestamps" />
+        <fn-rebuildIndex PURPOSE="Сканирует meetings_dir" />
+        <type-MeetingRecord PURPOSE="Схема meeting.json" />
+      </annotations>
+    </M-STORAGE>
+
+    <M-MARKDOWN NAME="MarkdownExport" TYPE="UTILITY" STATUS="done">
+      <implementation-steps>P3-304</implementation-steps>
+      <purpose>Сборка meeting.md из merged transcript и LLM sections.</purpose>
+      <path>python-worker/meeting_recorder/markdown_export.py</path>
+      <depends>M-PY-WORKER</depends>
+      <verification-ref>V-M-MARKDOWN</verification-ref>
+      <annotations>
+        <fn-renderMeetingMd PURPOSE="Генерирует frontmatter и секции" />
+      </annotations>
+      <CrossLink from="M-MARKDOWN" to="M-STORAGE" relation="writes-meeting-md" />
+    </M-MARKDOWN>
+
+    <M-IPC NAME="WorkerIPC" TYPE="INTEGRATION" STATUS="done">
+      <implementation-steps>P0-003,P1-108,RW-301</implementation-steps>
+      <purpose>Запуск Python worker, HTTP-клиент (≤ 10 с на вызов), задачи transcribe/summarize.</purpose>
+      <path>crates/mr-ipc/src/lib.rs</path>
+      <depends>M-CONFIG</depends>
+      <verification-ref>V-M-IPC</verification-ref>
+      <annotations>
+        <fn-ensureWorker PURPOSE="Стартует uvicorn worker если /health недоступен" />
+        <fn-workerIsExternal PURPOSE="api.external_worker / MR_SKIP_WORKER_SPAWN=1: воркер в Docker — не спавнить, не убивать слушателя порта (cleanup/stop no-op)" />
+        <fn-startTranscribeJob PURPOSE="POST /jobs/transcribe" />
+        <fn-startSummarizeJob PURPOSE="POST /jobs/summarize" />
+        <fn-jobStatus PURPOSE="GET /jobs/{id}; None — воркер перезапущен" />
+      </annotations>
+      <CrossLink from="M-IPC" to="M-PY-WORKER" relation="http-json" />
+    </M-IPC>
+
+    <M-PY-WORKER NAME="PythonWorker" TYPE="INTEGRATION" STATUS="done">
+      <implementation-steps>P0-003,P3-301,P3-305,P5-501,P5-502,P5-503,RW-201,RW-202,RW-203,RW-204</implementation-steps>
+      <purpose>STT целых дорожек (Silero VAD + GigaAM-v3 ONNX int8), merge «Вы»/«Собеседник», LLM summary, загрузка моделей; фоновые задачи с прогрессом.</purpose>
+      <path>python-worker/meeting_recorder/main.py</path>
+      <depends>M-CONFIG</depends>
+      <verification-ref>V-RW-STT</verification-ref>
+      <annotations>
+        <fn-jobsTranscribe PURPOSE="audio/*.wav → transcript/segments.jsonl, merged.json, meeting.md" />
+        <fn-jobsSummarize PURPOSE="merged.json → summary.json + секции meeting.md" />
+        <fn-SttEngine PURPOSE="onnx-asr модель + VAD, кэш под lock" />
+        <fn-buildMerged PURPOSE="Сортировка по времени, фильтр эха колонок, абзацы" />
+        <fn-downloadModel PURPOSE="istupakov/gigaam-v3-onnx int8 + silero-vad в data/models" />
+        <fn-llmTest PURPOSE="Проверка OpenAI-compatible соединения" />
+        <fn-mapHostPath PURPOSE="MR_PATH_MAP: meeting_dir хоста (C:\...\data) → путь контейнера (/data) для воркера в Docker" />
+        <fn-transcribeIncremental PURPOSE="stt_cache: распознанное начало дорожки (transcript/.stt-cache) не распознаётся повторно; хвост TAIL_SEC не фиксируется" />
+      </annotations>
+    </M-PY-WORKER>
+
+    <M-API NAME="LocalAPI" TYPE="ENTRY_POINT" STATUS="done">
+      <implementation-steps>P4-401,P4-402,P4-403,P4-404,RW-304</implementation-steps>
+      <purpose>REST API 127.0.0.1:17340 поверх CoreOrchestrator (запись) и PostProcessQueue (обработка).</purpose>
+      <path>crates/mr-api/src/lib.rs</path>
+      <depends>M-CORE, M-CONFIG, M-STORAGE, M-IPC</depends>
+      <verification-ref>V-M-API</verification-ref>
+      <annotations>
+        <fn-router PURPOSE="axum routes per openapi.yaml" />
+        <fn-recordStart PURPOSE="201 | 409 already_recording | 422 capture_failed" />
+        <fn-recordStop PURPOSE="202 + PostJob::Process в очередь" />
+        <fn-importMeeting PURPOSE="WAV → новая встреча → очередь" />
+        <fn-health PURPOSE="state, active_meeting_id, processing{stage,progress}" />
+        <fn-buildState PURPOSE="ядро + очередь + recover_incomplete при старте" />
+        <fn-workerRetry PURPOSE="worker_retry: воркер снова отвечает → встречи с ошибкой «воркер недоступен» (is_worker_outage) на перерасшифровку" />
+        <fn-restoreRooms PURPOSE="ktalk::restore_rooms: после перезапуска «комната → встреча» с диска (sidecar meeting_id, свежесть WAV &lt; ROOM_TTL, кроме audio/.ended)" />
+      </annotations>
+      <CrossLink from="M-API" to="M-CORE" relation="delegates-commands" />
+    </M-API>
+
+    <M-CLI NAME="CLI" TYPE="ENTRY_POINT" STATUS="done">
+      <implementation-steps>P4-405,P4-406,RW-304</implementation-steps>
+      <purpose>CLI: запись через REST запущенного приложения; transcribe/summarize/retranscribe — через API или локальную очередь.</purpose>
+      <path>crates/mr-cli/src/lib.rs</path>
+      <depends>M-CORE, M-CONFIG, M-API, M-AUDIO</depends>
+      <verification-ref>V-M-CLI</verification-ref>
+      <annotations>
+        <fn-runCli PURPOSE="Парсинг clap; Api client или run_local" />
+      </annotations>
+    </M-CLI>
+
+    <M-UI NAME="DesktopUI" TYPE="UI_COMPONENT" STATUS="done">
+      <implementation-steps>P4-410,P4-411,P4-412,P4-413,P4-414,P4-415,P4-416,P5-505,P5-506,P5-509,P7-701,P7-702,P7-711,P7-714</implementation-steps>
+      <purpose>Tauri tray, overlay, settings (русский UI); меню трея по MeetingState.</purpose>
+      <path>crates/mr-app/src/tray.rs</path>
+      <depends>M-CORE, M-CONFIG, M-DETECTOR, M-API</depends>
+      <verification-ref>V-M-UI</verification-ref>
+      <annotations>
+        <fn-showOverlay PURPOSE="Overlay детекции" />
+        <fn-openSettings PURPOSE="Окно настроек" />
+        <fn-menuFlagsFromState PURPOSE="Матрица enabled для пунктов трея" />
+        <fn-refreshTrayMenu PURPOSE="Синхронизация меню с /health" />
+      </annotations>
+      <CrossLink from="M-UI" to="M-DETECTOR" relation="subscribes-events" />
+    </M-UI>
+
+    <M-SERVICE NAME="BackgroundService" TYPE="ENTRY_POINT" STATUS="done">
+      <implementation-steps>P4-417</implementation-steps>
+      <purpose>Headless: detector + API без tray.</purpose>
+      <path>crates/mr-service/src/main.rs</path>
+      <depends>M-CORE, M-API, M-DETECTOR</depends>
+      <verification-ref>V-M-SERVICE</verification-ref>
+      <annotations>
+        <fn-runService PURPOSE="Tokio main без Tauri" />
+      </annotations>
+    </M-SERVICE>
+
+    <M-RECOVERY NAME="Recovery" TYPE="UTILITY" STATUS="done">
+      <implementation-steps>P4-418,RW-303</implementation-steps>
+      <purpose>Автоматическое восстановление незавершённых встреч при старте (в очередь обработки).</purpose>
+      <path>crates/mr-core/src/recovery.rs</path>
+      <depends>M-STORAGE, M-CORE</depends>
+      <verification-ref>V-RW-POST</verification-ref>
+      <annotations>
+        <fn-scanIncomplete PURPOSE="recording|paused|finalizing|transcribing|summarizing" />
+        <fn-recoverIncomplete PURPOSE="Ставит PostJob в очередь, активную запись не трогает" />
+      </annotations>
+    </M-RECOVERY>
+
+    <M-KT-CONTRACT NAME="CaptureBundle" TYPE="UTILITY" STATUS="in-progress">
+      <implementation-steps>P9-900</implementation-steps>
+      <purpose>Единый нормализованный артефакт CaptureBundle — шов capture↔transcription (ext/bot/recording).</purpose>
+      <path>crates/mr-ktalk/src/bundle.rs</path>
+      <depends>нет</depends>
+      <verification-ref>V-M-KT-CONTRACT</verification-ref>
+      <annotations>
+        <type-CaptureBundle PURPOSE="meeting_id, source, participants, tracks, events" />
+        <type-Participant PURPOSE="key (ключ Контура), display_name, endpoint_id" />
+        <type-Track PURPOSE="track_id, participant_key, kind (per_speaker|mixed|self), ssrc" />
+        <const-SCHEMA_VERSION PURPOSE="версия контракта" />
+      </annotations>
+    </M-KT-CONTRACT>
+
+    <M-KT-INGEST NAME="KtalkIngest" TYPE="INTEGRATION" STATUS="done">
+      <implementation-steps>P9-901,P9-902</implementation-steps>
+      <purpose>Приём живого CaptureBundle-потока (WS PCM + JSON метаданные), заведение встречи, enqueue транскрипции.</purpose>
+      <path>crates/mr-ktalk/src/ingest.rs</path>
+      <depends>M-KT-CONTRACT, M-CORE, M-STORAGE, M-RECORDER, M-KT-AUTH</depends>
+      <verification-ref>V-M-KT-INGEST</verification-ref>
+      <annotations>
+        <fn-ingestWs PURPOSE="WS /ktalk/ingest/ws: control+audioframe → WAV + meeting" />
+        <fn-onBye PURPOSE="enqueue PostJob::Process (MS-1: транскрипция в конце)" />
+      </annotations>
+    </M-KT-INGEST>
+
+    <M-KT-AUTH NAME="KtalkAuthBroker" TYPE="UTILITY" STATUS="done">
+      <implementation-steps>P9-904,P9-905</implementation-steps>
+      <purpose>Брокер учётки: один писатель (расширение) — много читателей (ingest-мета, recordings, bot).</purpose>
+      <path>crates/mr-ktalk/src/auth.rs</path>
+      <depends>M-CONFIG, M-STORAGE</depends>
+      <verification-ref>V-M-KT-AUTH</verification-ref>
+      <annotations>
+        <fn-setToken PURPOSE="PUT /ktalk/auth/token, шифр at-rest (DPAPI)" />
+        <fn-getToken PURPOSE="GET текущий sessionToken + stale" />
+      </annotations>
+    </M-KT-AUTH>
+
+    <M-KT-REC NAME="KtalkRecordings" TYPE="INTEGRATION" STATUS="in-progress">
+      <implementation-steps>P9-920,P9-921,P9-922,P9-923</implementation-steps>
+      <purpose>Модель 3: завершённые записи Толка → аудио → CaptureBundle(source=recording).</purpose>
+      <path>crates/mr-ktalk/src/recordings.rs</path>
+      <depends>M-KT-AUTH, M-KT-CONTRACT</depends>
+      <verification-ref>V-M-KT-REC</verification-ref>
+      <annotations>
+        <fn-listRecordings PURPOSE="GET /api/recordings пагинация" />
+        <fn-downloadBlob PURPOSE="/recording-blob range → mp4 → ffmpeg wav" />
+      </annotations>
+    </M-KT-REC>
+
+    <M-KT-EXT NAME="KtalkExtension" TYPE="CLIENT" STATUS="in-progress">
+      <implementation-steps>P9-910,P9-911,P9-912,P9-913,P9-914,P9-915,P9-916</implementation-steps>
+      <purpose>Захват в браузере: Толк (per-speaker), Dion/Телемост (микс+VAD), MTS Link (микс+DOM-спикеры) → ingest.</purpose>
+      <path>clients/ktalk-extension/</path>
+      <depends>M-KT-INGEST, M-KT-AUTH</depends>
+      <verification-ref>V-M-KT-EXT</verification-ref>
+      <annotations>
+        <fn-injectMain PURPOSE="MAIN-world хуки RTCPeerConnection/WebSocket/RTCDataChannel" />
+        <fn-pcmWorklet PURPOSE="AudioWorklet → PCM16 на дорожку" />
+        <fn-identityMap PURPOSE="ssrc→owner endpointId→{key,nick}" />
+      </annotations>
+      <CrossLink from="M-KT-EXT" to="M-KT-INGEST" relation="streams-capture-bundle" />
+    </M-KT-EXT>
+
+    <M-KT-BOT NAME="KtalkBot" TYPE="CLIENT" STATUS="in-progress">
+      <implementation-steps>P9-930,P9-931,P9-932,P9-933,P9-934</implementation-steps>
+      <purpose>Модель 2: headless Chromium (Puppeteer) с расширением + durable-профиль заходит на встречу молча.</purpose>
+      <path>clients/ktalk-bot/</path>
+      <depends>M-KT-EXT, M-KT-INGEST</depends>
+      <verification-ref>Gate-Phase-KT-3</verification-ref>
+    </M-KT-BOT>
+
+    <M-KT-CLOUD NAME="KtalkCloud" TYPE="INFRA" STATUS="deferred">
+      <implementation-steps>P9-940,P9-941,P9-942,P9-943,P9-944</implementation-steps>
+      <purpose>Облако/разнос по машинам (OD-2: отложено — пока один узел + файловый шов).</purpose>
+      <path>—</path>
+      <depends>M-KT-INGEST, M-KT-CONTRACT</depends>
+      <verification-ref>Gate-Phase-KT-4</verification-ref>
+    </M-KT-CLOUD>
+
+  </Project>
+</KnowledgeGraph>

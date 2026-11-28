@@ -1,0 +1,238 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  GRACE plan: потоковая транскрибация + двухэтапная стратегия (без overlap → с overlap).
+  Версия: 1.1.0 | Дата: 2026-05-21
+  Этап 1 (VF-RT-001): live STT, disjoint chunks, chunk_duration_sec=5 для тестов.
+  Этап 2 (VF-RT-002): sliding overlap + merge dedup на стыках.
+-->
+<RealtimeTranscriptionPlan status="superseded" superseded-by="docs/core-rework-plan.xml" VERSION="1.1.0" grace-index="docs/grace-index.xml">
+
+  <ExecutiveSummary>
+    Реализация в два этапа. Сначала — корректный timeline, live-очередь STT, track в сегментах,
+    **без overlap** (жёсткая нарезка), **chunk_duration_sec = 5** на период тестов.
+    Затем — overlap окон, метаданные окон, merge с дедупликацией текста на пересечениях.
+    Запись и UI не блокируются; GigaAM — один фоновый executor.
+  </ExecutiveSummary>
+
+  <TestProfile chunk_duration_sec="5" chunk_overlap_sec="0" note="До Phase-RT-OVL: 5 с disjoint; prod позже 15–30 с без overlap или с overlap по конфигу."/>
+
+  <ChunkBoundaryFacts>
+    <today>Disjoint: drain ровно chunk_frame_samples, overlap=0.</today>
+    <risk>Слово на границе 5/30 с режется; один сегмент на весь WAV чанка; merge только sort по start_sec.</risk>
+    <stage2-fix>Sliding window + merge dedup в зоне [start,end] пересечения.</stage2-fix>
+  </ChunkBoundaryFacts>
+
+  <!-- ========== ЭТАП 1: без overlap ========== -->
+  <Stage id="RT-1" name="Live STT без overlap" verification="VF-RT-001" gate="Gate-Phase-RT-1">
+
+    <goal>
+      Потоковая расшифровка в segments.jsonl во время записи; mic+system по start_sec;
+      тестовые чанки 5 с для наблюдаемости; границы режут речь — принимаем до этапа 2.
+    </goal>
+
+    <Phases>
+      <phase id="RT-1-A" name="Конфиг тестов и timeline">
+        <step id="P8-800" module="M-CONFIG" status="pending"
+          verify="config roundtrip chunk_duration_sec=5">
+          <task>config.yaml.example и Default Config: chunk_duration_sec=5 (временно для тестов RT).</task>
+          <task>Документ: перед релизом prod default 15–30; overlap_sec=0 явно.</task>
+        </step>
+        <step id="P8-801" module="M-RECORDER" status="pending"
+          verify="cargo test -p mr-recorder timeline_offset">
+          <task>timeline_offset_sec на закрытие chunk = samples_recorded/sample_rate (пауза не входит).</task>
+          <task>ChunkClosedMeta: path, track, offset_sec, duration_sec, chunk_index, overlap_sec=0.</task>
+        </step>
+        <step id="P8-802" module="M-PY-WORKER" status="pending"
+          verify="pytest test_segments track">
+          <task>segment: track, start_sec, end_sec, text, speaker, chunk_path (для dedup).</task>
+        </step>
+      </phase>
+
+      <phase id="RT-1-B" name="Live queue">
+        <step id="P8-811" module="M-CORE" status="pending"
+          verify="cargo test -p mr-core stt_scheduler">
+          <task>SttScheduler: mpsc, dedicated thread, BLOCK_STT_ENQUEUE / DEQUEUE.</task>
+          <task>ingest → enqueue only; start/stop drain.</task>
+        </step>
+        <step id="P8-812" module="M-CONFIG,M-CORE" status="pending">
+          <task>stt.live_transcribe_enabled (default true), stt.max_queue_depth.</task>
+        </step>
+        <step id="P8-813" module="M-CORE" status="pending">
+          <task>transcribed manifest chunks_done.jsonl; post-stop — только пропущенные.</task>
+        </step>
+      </phase>
+
+      <phase id="RT-1-C" name="Инкрементальный вывод (рекомендуется для тестов)">
+        <step id="P8-821" module="M-PY-WORKER" status="pending" optional="false-for-manual-test">
+          <task>merge_segments + patch meeting.md ## Транскрипт после N chunk или debounce 5s.</task>
+        </step>
+        <step id="P8-822" module="M-CORE" status="pending">
+          <task>После успешного transcribe — debounced merge (не на ingest).</task>
+        </step>
+      </phase>
+
+      <phase id="RT-1-D" name="Observability">
+        <step id="P8-842" module="M-CORE,M-PY-WORKER" status="pending">
+          <task>Маркеры BLOCK_STT_*; forbidden BLOCK_TRANSCRIBE_ON_INGEST.</task>
+        </step>
+      </phase>
+    </Phases>
+
+    <execution-order>
+      <wave>1: P8-800, P8-801, P8-802</wave>
+      <wave>2: P8-811, P8-812, P8-813</wave>
+      <wave>3: P8-821, P8-822, P8-842 — тестировать live md</wave>
+    </execution-order>
+
+    <manual-test-checklist>
+      <item>Запись 30+ с → в chunks/ новый wav каждые ~5 с (mic+system).</item>
+      <item>До Stop: segments.jsonl пополняется (stub или GigaAM).</item>
+      <item>merged.json: start_sec 0,5,10… без дублей одного chunk_path.</item>
+      <item>Пауза: следующий offset не прыгает на длительность паузы.</item>
+      <item>Tray/UI отзывчивы; ingest не ждёт HTTP.</item>
+    </manual-test-checklist>
+  </Stage>
+
+  <!-- ========== ЭТАП 2: overlap (проектирование + реализация) ========== -->
+  <Stage id="RT-2" name="Overlap и склейка стыков" verification="VF-RT-002" gate="Gate-Phase-RT-2"
+    depends="Gate-Phase-RT-1">
+
+    <goal>
+      Снизить потери слов на границах окон; не дублировать финальный текст в merge;
+      finalize audio/mic.wav не должен задваивать сэмплы при overlap на диске.
+    </goal>
+
+    <OverlapDesign>
+      <config>
+        <param name="chunk_duration_sec">длина окна STT (напр. 5 или 15)</param>
+        <param name="chunk_overlap_sec">0 &lt; overlap &lt; duration (напр. 1 при duration=5)</param>
+        <param name="hop_sec">duration - overlap — шаг сдвига timeline</param>
+      </config>
+
+      <recording-algorithm module="M-RECORDER">
+        <rule>Disjoint drain заменить на: при pending.len() &gt;= chunk_frames записать WAV[0..chunk_frames], затем drain(0..hop_frames), hop = chunk_frames - overlap_frames.</rule>
+        <rule>offset_sec сегмента = timeline_sec на sample 0 окна (не индекс×duration).</rule>
+        <rule>Последний tail flush: окно может быть &lt; duration; overlap с предыдущим сохраняется.</rule>
+        <rule>Метаданные sidecar chunks/{track}/NNNNNN.meta.json: window_start_sec, window_end_sec, overlap_sec, hop_sec, is_tail.</rule>
+      </recording-algorithm>
+
+      <stt-level module="M-PY-WORKER">
+        <rule>transcribe_chunk принимает window_start_sec, window_end_sec, overlap_sec.</rule>
+        <rule>Сегмент в JSONL: те же поля + chunk_path; text — на всё окно (пока без word timestamps).</rule>
+        <rule>VAD (config) опционально: пропуск тихих окон до GigaAM (этап 2b, P8-932).</rule>
+      </stt-level>
+
+      <merge-level module="M-PY-WORKER" critical="true">
+        <strategy id="M1" name="overlap_trim" default="true">
+          Для каждого сегмента после сортировки по (track, start_sec): в финальный текст включать только
+          «ядро» [start + overlap/2, end - overlap/2] или [start + overlap, end] для всех кроме первого
+          в треке; первый chunk — [start, end-overlap]; последний — [start+overlap, end].
+          Упрощённый вариант v1: keep [start+overlap, end) для chunk index&gt;0, [start, end) для index 0.
+        </strategy>
+        <strategy id="M2" name="text_dedup_lcs" optional="true">
+          На пересечении [t0,t1] двух соседних сегментов одного track: longest-common-substring / fuzzy match
+          по словам; оставить одну версию. Fallback если M1 даёт дырки.
+        </strategy>
+        <strategy id="M3" name="mic_system_dedup" optional="true">
+          Пересечение mic/system по времени: не дублировать идентичный текст (нормализация пробелов).
+        </strategy>
+        <output>merge_segments → merged.json без временных дублей; meeting.md пересобрать.</output>
+      </merge-level>
+
+      <finalize-audio module="M-RECORDER">
+        <problem>concat_wav_chunks подряд задвоит overlap-сэмплы.</problem>
+        <fix>concat_hop_wav_chunks: для chunk i&gt;0 пропустить первые overlap_sec PCM; или concat из единого PCM archive (out of scope v1).</fix>
+      </finalize-audio>
+
+      <diagram format="text">
+        Timeline:  |----5s----|----5s----|
+        Window 0:  [0,5)
+        Window 1:      [4,9)   overlap 1s at 4-5
+        STT seg0: text A (0-5)   seg1: text B (4-9)
+        Merge:    A[0,4) + B[4,9) or trim cores → continuous transcript
+      </diagram>
+    </OverlapDesign>
+
+    <Phases>
+      <phase id="RT-2-A" name="Config и recorder sliding window">
+        <step id="P8-901" module="M-CONFIG" status="pending"
+          verify="cargo test -p mr-config overlap_validation">
+          <task>audio.chunk_overlap_sec: u32, default 0; validate overlap &lt; chunk_duration.</task>
+          <task>Тестовый профиль overlap: 1 при duration 5.</task>
+        </step>
+        <step id="P8-902" module="M-RECORDER" status="pending"
+          verify="cargo test -p mr-recorder sliding_overlap">
+          <task>hop drain; overlap tail; ChunkClosedMeta overlap_sec&gt;0.</task>
+        </step>
+        <step id="P8-903" module="M-RECORDER" status="pending"
+          verify="cargo test concat_hop">
+          <task>concat_hop_wav_chunks для finalize без удвоения PCM.</task>
+        </step>
+      </phase>
+
+      <phase id="RT-2-B" name="Worker + merge dedup">
+        <step id="P8-904" module="M-PY-WORKER" status="pending"
+          verify="pytest test_merge_overlap">
+          <task>merge_segments: overlap_trim (M1); unit на synthetic segments.</task>
+        </step>
+        <step id="P8-905" module="M-PY-WORKER" status="pending" optional="true">
+          <task>text_dedup_lcs (M2) на соседних сегментах одного track.</task>
+        </step>
+        <step id="P8-906" module="M-CORE" status="pending"
+          verify="integration overlap record 20s">
+          <task>SttScheduler передаёт window_* в transcribe_chunk; dedup по chunk_path+window.</task>
+        </step>
+      </phase>
+
+      <phase id="RT-2-C" name="Качество (опционально)">
+        <step id="P8-931" module="M-PY-WORKER" status="pending">
+          <task>mic silent → prefer system в окне overlap (FR эвристика).</task>
+        </step>
+        <step id="P8-932" module="M-PY-WORKER" status="pending">
+          <task>Подключить audio.vad перед inference (config).</task>
+        </step>
+      </phase>
+    </Phases>
+
+    <execution-order>
+      <wave>1: P8-901, P8-902, P8-903</wave>
+      <wave>2: P8-904, P8-906</wave>
+      <wave>3: P8-905, P8-931, P8-932</wave>
+    </execution-order>
+
+    <acceptance>
+      <criterion>Синтетика: фраза через границу 5 с → в merged нет обрезанного «пол-слова» без восстановления из соседнего окна.</criterion>
+      <criterion>Нет дубля «целой фразы» дважды подряд в md при overlap 1s.</criterion>
+      <criterion>audio/mic.wav длительность ≈ recording timeline (без ×1.2 от overlap concat).</criterion>
+    </acceptance>
+  </Stage>
+
+  <DeferredFromStage1 optional="true">
+    <step id="P8-831" note="mic/system heuristic — можно в RT-2-C"/>
+    <step id="P8-841" note="GET transcript API — после стабилизации RT-1"/>
+  </DeferredFromStage1>
+
+  <Verification id="VF-RT-001" stage="RT-1">
+    <scenario id="S1">segments.jsonl растёт каждые ~5 с записи (±inference lag).</scenario>
+    <scenario id="S2">ingest: только ENQUEUE, forbidden TRANSCRIBE_ON_INGEST.</scenario>
+    <scenario id="S6">pause: offset без паузы.</scenario>
+    <config-requirement>chunk_duration_sec=5, chunk_overlap_sec=0</config-requirement>
+  </Verification>
+
+  <Verification id="VF-RT-002" stage="RT-2">
+    <scenario id="O1">overlap 1s, duration 5s: соседние wav перекрываются на диске; hop=4s.</scenario>
+    <scenario id="O2">merge без дублирования фразы в overlap zone.</scenario>
+    <scenario id="O3">finalize wav duration correct.</scenario>
+    <config-requirement>chunk_duration_sec=5, chunk_overlap_sec=1</config-requirement>
+  </Verification>
+
+  <NonGoals>
+    <item>Word-level timestamps от GigaAM (улучшение merge — будущее).</item>
+    <item>Live UI transcript.</item>
+  </NonGoals>
+
+  <RelationToPriorWork>
+    <item>P7-724 → P8-811 (этап 1).</item>
+    <item>tech_task.md §6.3 rolling chunks — overlap уточняется в этапе 2.</item>
+  </RelationToPriorWork>
+</RealtimeTranscriptionPlan>

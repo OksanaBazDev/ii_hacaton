@@ -1,0 +1,9 @@
+fastapi>=0.115.0
+uvicorn>=0.32.0
+httpx>=0.27.0
+pyyaml>=6.0.0
+numpy>=2.0.0
+soundfile>=0.12.0
+huggingface_hub>=0.26.0
+onnx-asr[cpu]>=0.12.0
+pytest>=8.0.0

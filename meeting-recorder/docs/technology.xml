@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TechnologyStack VERSION="1.2.0" grace-index="docs/grace-index.xml">
+  <Runtime>Rust stable (1.77+) + Python 3.11+ embedded/portable venv</Runtime>
+  <Language>Rust 2021 edition; Python 3.11</Language>
+  <Framework>Tauri 2 (tray, overlay, settings) + axum 0.7 (REST) + FastAPI or uvicorn (worker HTTP)</Framework>
+
+  <Dependencies>
+    <dep name="tauri" version="2.x" purpose="Tray, overlay, settings window, single-instance" />
+    <dep name="wasapi" version="0.23" purpose="Phase-RW: единственный путь захвата — mic + loopback в shared mode, audio sessions для детектора" />
+    <dep name="sysinfo" version="0.33" purpose="Имя/жизнь процесса для детектора" />
+    <dep name="axum" version="0.7+" purpose="Localhost REST API :17340" />
+    <dep name="tokio" version="1.x" purpose="Async runtime for API and orchestration" />
+    <dep name="tracing" version="0.1+" purpose="Structured logging from Rust" />
+    <dep name="tracing-subscriber" version="0.3+" purpose="JSON/text log output + rotation hook" />
+    <dep name="serde" version="1.x" purpose="config.yaml, meeting.json, API DTOs" />
+    <dep name="serde_yaml" version="0.9+" purpose="config and template IO from Rust side" />
+    <dep name="uuid" version="1.x" purpose="meeting ids" />
+    <dep name="reqwest" version="0.12+" purpose="Rust → Python worker HTTP client" />
+    <dep name="clap" version="4.x" purpose="CLI" />
+    <dep name="onnx-asr" version="0.12+" purpose="Phase-RW: GigaAM-v3 ONNX int8 (istupakov/gigaam-v3-onnx) + Silero VAD" />
+    <dep name="onnxruntime" version="1.31+ cpu" purpose="Runtime для onnx-asr" />
+    <dep name="huggingface_hub" version="0.26+" purpose="Загрузка моделей в data/models" />
+    <dep name="httpx" version="0.27+" purpose="OpenAI-compatible LLM from Python" />
+    <dep name="pyyaml" version="6.x" purpose="Instruction templates in worker" />
+    <dep name="playwright" version="1.4x" purpose="E2E smoke (API + settings where feasible)" />
+  </Dependencies>
+
+  <VersionConstraints>
+    <constraint lib="windows" min="0.58" max="0.59.x" reason="WASAPI bindings for Win10+" />
+    <constraint lib="python" min="3.11" max="3.14.x" reason="onnxruntime 1.31 wheels; проверено на 3.14.4" />
+    <constraint lib="tauri" min="2.0" max="2.x" reason="Tray v2 APIs" />
+  </VersionConstraints>
+
+  <Tooling>
+    <tool name="build-rust" value="cargo" version="stable" />
+    <tool name="build-python" value="uv or pip" version="latest" />
+    <tool name="workspace" value="Cargo workspace crates/*" />
+    <tool name="linter-rust" value="clippy" version="stable" />
+    <tool name="formatter-rust" value="rustfmt" version="stable" />
+    <tool name="linter-python" value="ruff" version="0.4+" />
+    <tool name="test-runner-rust" value="cargo test" />
+    <tool name="test-runner-python" value="pytest" />
+    <tool name="e2e" value="playwright" version="1.4x" />
+    <tool name="api-spec" value="openapi.yaml + openapi-worker.yaml" />
+  </Tooling>
+
+  <PreferredAgentStack>
+    <preferred-audio>wasapi-rs in-process: PollingShared, mix format без AUTOCONVERTPCM, собственный ресемплер. Без cpal/PortAudio/Python-помощников (Phase-RW).</preferred-audio>
+    <preferred-api>axum on tokio</preferred-api>
+    <preferred-ui>Tauri 2 system tray</preferred-ui>
+    <preferred-worker-transport>HTTP JSON on 127.0.0.1:17341</preferred-worker-transport>
+    <preferred-observability-library>tracing + tracing-subscriber (Rust); logging stdlib (Python)</preferred-observability-library>
+    <discouraged-surface reason="Extra deps and GPU assumption.">pyannote, torch/transformers в worker, cloud ASR SDKs, Electron</discouraged-surface>
+    <discouraged-surface reason="Phase-RW: источник лагов и таймаутов.">live STT мелкими чанками, синхронные HTTP-вызовы дольше 10 с, работа под Mutex&lt;CoreOrchestrator&gt;</discouraged-surface>
+  </PreferredAgentStack>
+
+  <RepositoryLayout>
+    <path>crates/mr-core — orchestration, state machine, single instance</path>
+    <path>crates/mr-audio — WASAPI capture, resampler, pairing, sessions</path>
+    <path>crates/mr-core — PostProcessQueue (post_process.rs)</path>
+    <path>crates/mr-recorder — chunk writer, pause, finalize</path>
+    <path>crates/mr-detector — mic session polling</path>
+    <path>crates/mr-storage — meeting.json, index, paths</path>
+    <path>crates/mr-api — axum REST</path>
+    <path>crates/mr-cli — clap CLI</path>
+    <path>crates/mr-config — config.yaml load/save</path>
+    <path>crates/mr-ipc — worker process lifecycle</path>
+    <path>crates/mr-app — Tauri entry (tray, overlay, settings)</path>
+    <path>crates/mr-service — headless entry</path>
+    <path>crates/mr-ktalk — Kontur Talk: CaptureBundle, ingest WS/REST, auth broker, recordings downloader (Phase-KT)</path>
+    <path>clients/ktalk-extension/ — MV3 браузерное расширение: пер-трековый захват + Jitsi identity (Phase-KT-1)</path>
+    <path>python-worker/ — FastAPI app, gigaam, llm, merge</path>
+    <path>tests/fixtures/ — short wav samples</path>
+    <path>tests/e2e/api.spec.ts — P4-404</path>
+    <path>tests/e2e/tray.spec.ts — P4-411</path>
+    <path>tests/e2e/overlay.spec.ts — P4-412,P4-413</path>
+    <path>tests/e2e/settings-storage-audio.spec.ts — P4-414</path>
+    <path>tests/e2e/settings-detection-models.spec.ts — P4-415</path>
+    <path>tests/e2e/settings-llm.spec.ts — P5-505</path>
+    <path>tests/e2e/tray-actions.spec.ts — P5-506</path>
+    <path>scripts/package-portable.ps1 — P5-508</path>
+  </RepositoryLayout>
+
+  <ExecutionPhases>
+    <phase id="Phase-0" gate="Gate-Phase-0" steps="3" />
+    <phase id="Phase-1" gate="Gate-Phase-1" steps="8" />
+    <phase id="Phase-2" gate="Gate-Phase-2" steps="11" />
+    <phase id="Phase-3" gate="Gate-Phase-3" steps="8" />
+    <phase id="Phase-4" gate="Gate-Phase-4" steps="18" />
+    <phase id="Phase-5" gate="Gate-Phase-5" steps="9" />
+    <critical-path>P0-001 → P1-108 → P2-211 → P3-307 → P4-404 → P5-509</critical-path>
+  </ExecutionPhases>
+
+  <Testing>
+    <module-level>
+      <command>cargo test -p mr-audio -p mr-recorder -p mr-storage -p mr-config</command>
+      <focus>Unit tests with mocked WASAPI sessions and temp dirs</focus>
+    </module-level>
+    <module-level>
+      <command>cd python-worker &amp;&amp; pytest tests/unit</command>
+      <focus>STT merge and LLM client with httpx mock</focus>
+    </module-level>
+    <wave-level>
+      <command>cargo test -p mr-api -p mr-ipc</command>
+      <focus>API + worker integration with test worker stub</focus>
+    </wave-level>
+    <phase-level>
+      <command>cargo test --workspace &amp;&amp; pytest &amp;&amp; npx playwright test</command>
+      <focus>Full smoke; tech_task.md §21 acceptance</focus>
+    </phase-level>
+    <mocking-policy>Fake audio sessions and stub worker HTTP; no real GigaAM in CI by default (optional nightly).</mocking-policy>
+  </Testing>
+
+  <Observability>
+    <logger>Rust: tracing JSON lines; Python: logging JSON formatter</logger>
+    <log-format>[Module][function][BLOCK_NAME] message</log-format>
+    <log-path>{logs_dir}/meeting-recorder.log</log-path>
+    <rotation>10 MB × 5 files</rotation>
+    <branch-observability-policy>
+      Tier A (marker per behavior-changing branch): M-AUDIO, M-RECORDER, M-DETECTOR, M-STORAGE, M-API, M-IPC, M-PY-WORKER.
+      Tier B (entry/exit + errors): M-CONFIG, M-CLI, M-MARKDOWN, M-UI.
+    </branch-observability-policy>
+    <required-fields>meeting_id, correlation_id, branch, reason_code (on errors)</required-fields>
+    <redaction>Never log api_key, raw audio buffers, full transcript bodies at debug in production builds.</redaction>
+    <strict-ldd-modules>M-RECORDER (start/stop/pause), M-DETECTOR (trigger/snooze), M-PY-WORKER (transcribe/summarize)</strict-ldd-modules>
+  </Observability>
+
+  <AutonomyPolicy>
+    <default-execution-profile>balanced</default-execution-profile>
+    <max-fix-attempts-per-step>2</max-fix-attempts-per-step>
+    <replan-trigger>Новая зависимость вне technology.xml, противоречие с tech_task.md, неясный GigaAM API surface.</replan-trigger>
+    <checkpoint-requirement>Каждый шаг P*-***: verify из development-plan + status=done в plan + CheckpointReport.</checkpoint-requirement>
+    <step-picker>Брать первый pending step по id из docs/grace-index.xml / development-plan.xml.</step-picker>
+  </AutonomyPolicy>
+
+  <DeliveryShape>
+    <shape>Portable folder: 3 exe + python-worker + config.yaml.example; data/ created at runtime.</shape>
+    <ports>
+      <port name="api" value="17340" />
+      <port name="worker" value="17341" />
+    </ports>
+    <env>MEETING_RECORDER_HOME overrides portable root</env>
+  </DeliveryShape>
+
+  <IPC>
+    <transport>HTTP JSON on 127.0.0.1:17341</transport>
+    <spec>docs/openapi-worker.yaml</spec>
+    <process>mr-ipc spawns python-worker; health poll before transcribe</process>
+  </IPC>
+</TechnologyStack>

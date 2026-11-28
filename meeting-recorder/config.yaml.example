@@ -1,0 +1,89 @@
+# Скопируйте в config.yaml рядом с meeting-recorder.exe
+# Или задайте MEETING_RECORDER_HOME на каталог portable
+
+version: 1
+
+storage:
+  meetings_dir: "./data/meetings"
+  models_dir: "./data/models"
+  templates_dir: "./data/templates"
+  logs_dir: "./data/logs"
+  # false: аудио (WAV) удаляется после готовой расшифровки (через 20 мин тишины записи — встреча
+  # уже не возобновится). true: хранить звук. Встречи с ошибкой расшифровки не трогаются.
+  keep_audio: false
+
+audio:
+  sample_rate: 16000
+  sample_format: pcm_s16le
+  channels: 1
+  # Rolling chunks на диске (восстановление после сбоя). Транскрибация идёт после Stop по целым дорожкам.
+  chunk_duration_sec: 30
+  vad:
+    enabled: true
+    min_speech_ms: 300
+    max_silence_ms: 800
+  devices:
+    # null = микрофон Windows по умолчанию; иначе id устройства или часть имени («Jabra»).
+    microphone_id: null
+    # null = устройство вывода по умолчанию (запись следует за ним при переключении).
+    loopback_id: null
+  # true: Stop не блокирует UI — склейка и транскрибация в фоновой очереди.
+  defer_finalize_on_stop: true
+  # false: не создавать audio/mixed.wav (только для прослушивания).
+  write_mixed_wav: true
+
+detection:
+  enabled: true
+  mic_active_threshold_sec: 5
+  system_audio_check: true
+  system_audio_threshold_sec: 5
+  auto_start: false
+  auto_start_delay_sec: 5
+  overlay_snooze_until_process_end: true
+
+stt:
+  # false — режим «только запись» (без worker, транскрипции и авто-саммари).
+  enabled: true
+  engine: gigaam
+  # gigaam-v3-e2e-rnnt — по умолчанию (лучше качество, пунктуация); gigaam-v3-e2e-ctc — быстрее.
+  model_variant: gigaam-v3-e2e-rnnt
+  language_primary: ru
+  language_secondary: en
+  download_on_first_run: true
+
+llm:
+  enabled: false
+  base_url: "https://api.openai.com/v1"
+  api_key: ""
+  model: "gpt-4o-mini"
+  proxy_url: null
+  tls:
+    ca_cert_path: null
+    insecure_skip_verify: false
+  streaming: true
+  max_tokens: 4096
+  temperature: 0.3
+  timeout_sec: 120
+
+summary:
+  auto_after_transcribe: true
+  language: ru
+  default_template: default
+
+consent:
+  enabled: false
+  copy_to_clipboard_text: "Я записываю и транскрибирую эту встречу для личных заметок."
+
+api:
+  host: "127.0.0.1"
+  port: 17340
+  open_worker_port: 17341
+  # true — воркер поднят снаружи (Docker, docker/compose.yml):
+  # recorder не запускает свой и не убивает процесс на open_worker_port (это прокси Docker)
+  external_worker: false
+
+obsidian:
+  vault_subfolder: ""
+
+service:
+  run_without_tray: false

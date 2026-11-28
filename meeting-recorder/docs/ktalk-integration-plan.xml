@@ -1,0 +1,266 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  GRACE plan: интеграция с Контур.Толк (Jitsi) как источником аудио + спикеров.
+  Версия: 0.1.0 | Дата: 2026-10-25
+  Контекст (проверено вживую на your-company.ktalk.ru):
+    - Толк = Jitsi (XMPP-presence по WS, SFU Jitsi Videobridge).
+    - SFU отдаёт отдельную аудиодорожку на участника (remote-audio-N) + микс (mixedlabel).
+    - Личность из presence: <nick> + user-info.key; key == createdBy.key в API записей.
+    - Доменная транскрипция ВЫКЛючена (403 DomainFeatureForbidden) → локальный STT единственный путь.
+    - Десктоп-Electron блокирует отладку (anti-debug) → capture только через веб-клиент.
+  Согласие на запись: получено (подтверждено владельцем 2026-10-25).
+  PoC-инструменты: tools/ktalk/ (см. knowledge-graph / память проекта ktalk-poc-tools).
+-->
+<KTalkIntegrationPlan status="draft" VERSION="0.1.0" grace-index="docs/grace-index.xml">
+
+  <ExecutiveSummary>
+    Цель: получать транскрипт встреч Толка с ПРАВИЛЬНЫМИ спикерами в момент захвата
+    (без диаризации постфактум), и уметь собирать как живые встречи, так и завершённые записи.
+    Ключевое решение — РАЗДЕЛИТЬ систему на два яруса через стабильный контракт CaptureBundle:
+    ярус ЗАХВАТА (три источника) и ярус ТРАНСКРИПЦИИ (существующий GigaAM-воркер).
+    Это даёт независимое масштабирование, нон-стоп запись с «догоняющей» транскрипцией
+    и разнесение по машинам/в облако без борьбы за CPU.
+  </ExecutiveSummary>
+
+  <!-- ================= АРХИТЕКТУРА ================= -->
+  <ArchitectureDecision id="KT-AD-1" name="Два яруса через CaptureBundle">
+    <tier id="capture" role="Producer">
+      Три взаимозаменяемых источника, каждый эмитит один и тот же CaptureBundle:
+      расширение (Модель 1), headless-бот (Модель 2), загрузчик записей (Модель 3).
+    </tier>
+    <seam id="CaptureBundle">
+      Нормализованный артефакт — единственный шов между ярусами. Транскрипция не знает,
+      откуда пришёл звук. Локально = файловая очередь (как сейчас), в облаке = object store + очередь.
+    </seam>
+    <tier id="transcription" role="Consumer">
+      Существующий python-worker: VAD → чанк → GigaAM → summary. При наличии пер-спикерных
+      дорожек диаризация НЕ нужна; диаризация — только fallback для микса/старых записей.
+    </tier>
+    <rationale>
+      Инстинкт владельца («одна машина пишет, другая транскрибирует») — это и есть граница
+      producer/consumer. Контракт делаем сразу, чтобы потом не переписывать источники.
+    </rationale>
+  </ArchitectureDecision>
+
+  <Contract id="CaptureBundle" note="Load-bearing. Версионируется; меняется только через GraphDelta.">
+    <field name="schema_version" type="string" req="true"/>
+    <field name="meeting_id"     type="string" req="true" note="room-уникальный id встречи"/>
+    <field name="source"         type="enum(ext|bot|recording)" req="true"/>
+    <field name="title"          type="string"/>
+    <field name="started_at"     type="rfc3339" req="true"/>
+    <field name="participants[]" type="object" note="{ key, display_name } — key совпадает с API записей"/>
+    <field name="tracks[]"       type="object" note="{ track_id, participant_key|null, kind=per_speaker|mixed|self, media }"/>
+    <field name="events[]"       type="object" note="{ t_ms, type=join|leave|dominant_speaker, participant_key }"/>
+    <media note="Живые источники: PCM/Opus чанки по дорожке (stream). recording: один mp4/извлечённый wav."/>
+  </Contract>
+
+  <CrossCutting>
+    <concern id="KT-CC-AUTH" name="Жизненный цикл авторизации" severity="high" decision="РЕШЕНО: брокер учётки">
+      Единый источник авторизации — СОХРАНЁННЫЙ браузер-профиль, где юзер логинится РУКАМИ один раз
+      (там Keycloak-сессия + localStorage.session). Паттерн «один писатель — много читателей» (M-KT-AUTH):
+        - ПИСАТЕЛЬ: расширение (Модель 1) читает готовый sessionToken из localStorage.session.data.token
+          (+ .expiresAt) — приложение само минтит/рефрешит — и POST'ит его в локальный брокер.
+          [Проверено вживую 2026-10-25: токен в session.data.token, 20 симв.; ws://127.0.0.1 не блокируется.]
+          Резерв на будущее — перевыпуск POST /api/authorize/session (Allow:POST) из id_token, не на критпути.
+        - БРОКЕР: localhost-эндпоинт, хранит текущий sessionToken (at-rest шифрование в portable data/),
+          отдаёт читателям; рефреш по TTL/по требованию.
+        - ЧИТАТЕЛИ: загрузчик (Модель 3) берёт sessionToken из брокера для REST; бот (Модель 2) использует
+          сам профиль для join, а для REST — тот же брокер.
+      Модель 2 durable-auth: headful-логин один раз → headless на том же --user-data-dir (Keycloak refresh).
+      Integrator-API-ключ от админа — опционально позже (обеляет доступ), не блокер.
+    </concern>
+    <concern id="KT-CC-SEC" name="Секреты и ПДн" severity="high">
+      Токены/профили — не в репозиторий (tools/ktalk/.gitignore уже есть). Транскрипты содержат ПДн;
+      при выносе в облако — шифрование at-rest и контроль доступа.
+    </concern>
+    <concern id="KT-CC-CONSENT" name="Согласие" severity="med">
+      Получено. Бот виден в списке участников Jitsi (не скрытый) — это соответствует согласию.
+      Для Модели 2 на каждую новую площадку — подтверждать повторно.
+    </concern>
+    <concern id="KT-CC-RES" name="Изоляция ресурсов" severity="med">
+      Захват (Chromium) и GigaAM (CPU) конкурируют. Разнесение по машинам/контейнерам — цель Phase-KT-4.
+      Нон-стоп: сегментируем запись, транскрипция тянет из очереди с backpressure, лаг допустим.
+    </concern>
+  </CrossCutting>
+
+  <!-- ================= ДИЗАЙН-ЗАМЕТКИ (де-рискуют рыхлые шаги) ================= -->
+  <DesignNotes>
+    <dn id="DN-1" name="CaptureBundle: живой провод" step="P9-900,P9-901">
+      Транспорт: один WS на встречу в ingest. Кадры двух типов: (1) бинарные аудио —
+      заголовок {track_id, seq, t_ms, codec, sample_rate} + PCM16/Opus; (2) JSON-контроль —
+      bundle.open/close, participants, events. Jitsi отдаёт Opus 48 кГц моно на дорожку;
+      в расширении AudioWorklet снимает PCM16 48к, передаёт как есть — ресемпл до 16к для GigaAM
+      делаем на ВОРКЕРЕ (переиспользуем существующий Kaiser-ресемплер mr-audio, без потерь в ext).
+    </dn>
+    <dn id="DN-2" name="Расширение MV3" step="P9-910..P9-914" decision="OD-3=расширение">
+      Хук RTCPeerConnection и window.WebSocket ОБЯЗАН жить в MAIN-world (контекст страницы),
+      чтобы обернуть конструкторы до того, как их возьмёт приложение → content-script с world:"MAIN"
+      (Chrome 111+) или инъекция &lt;script&gt;. Isolated-world мост MAIN↔service-worker через postMessage.
+      AudioWorklet тапит каждую входящую MediaStreamTrack (из pc.ontrack/getReceivers) → PCM → в SW → WS.
+      Service worker держит WS в ingest и писателя токена (брокер). Парсер сигналинга — в MAIN на WS Толка.
+    </dn>
+    <dn id="DN-3" name="Jitsi сигналинг: связь дорожка↔имя [ПОДТВЕРЖДЕНО вживую 2026-10-25]" step="P9-912,P9-914">
+      Всё едет структурированным JSON по JVB-data-каналу (RTCDataChannel "JVB data channel") + presence для имени:
+        - SSRC→владелец: {colibriClass:"AudioSourcesMap", mappedSources:[{source, owner:endpointId, ssrc}]}
+          — пример: ssrc 475129556 → owner "52a653cc". [CONFIRMED — удобнее Jingle source-add, парсить XML не нужно.]
+        - Активный: {colibriClass:"DominantSpeakerEndpointChangeEvent", dominantSpeakerEndpoint, previousSpeakers, silence}. [CONFIRMED]
+        - Имя: MUC presence endpointId(=MUC resource) → &lt;nick&gt; + user-info.key(=ключ Контура, == createdBy.key API). [CONFIRMED]
+        - track→ssrc: getStats (trackIdentifier↔ssrc). [видели]
+      Полная цепочка: track → ssrc → (AudioSourcesMap) owner endpointId → (presence) key+имя.
+      Доп. сигналы: EndpointStats{from:endpointId, audio.bitrate} (кто шлёт аудио), ForwardedSources.
+      Реализация: хук RTCDataChannel в MAIN-world (DN-2) парсит эти colibriClass; Jingle source-add — резерв.
+    </dn>
+    <dn id="DN-4" name="Адаптация яруса транскрипции" step="P9-902,P9-903">
+      Сейчас воркер: микс + диаризация + Вы/Собеседник. Новое: при per_speaker-дорожках диаризация
+      ОТКЛючается; каждая дорожка → свой VAD/чанк/GigaAM-поток; segment.speaker = display_name(key).
+      Переиспользуем существующие VAD/чанкинг/job-API и PostProcessQueue — добавляем вход «живой трек».
+      Диаризация остаётся только fallback для kind=mixed (Модель 3) и старых записей.
+    </dn>
+    <dn id="DN-5" name="Нон-стоп и backpressure" step="P9-942">
+      Захват режет аудио на фикс-сегменты (≈30 с) на дорожку → дозапись в bundle; транскрипция тянет
+      посегментно; переполнение очереди → спилл на диск, не потеря; финализация встречи по leave/пустой room.
+    </dn>
+  </DesignNotes>
+
+  <!-- ================= ВЕХИ ================= -->
+  <Milestones>
+    <m id="MS-1" name="Шагающий скелет" scope="подмножество KT-0+KT-1">
+      Тончайший E2E: живая встреча в отладочном Chrome → расширение шлёт ОДНУ удалённую дорожку + имена
+      → воркер → meeting.md с РЕАЛЬНЫМ именем. Доказывает всю цепочку до постройки бота/облака.
+      Шаги: P9-900(мин) → P9-901(мин) → P9-904 → P9-910 → P9-911 → P9-912 → P9-915.
+    </m>
+    <m id="MS-2" name="Загрузчик записей" scope="KT-2">Быстрый, параллельно; проверяет ярус транскрипции на реальном контенте.</m>
+    <m id="MS-3" name="Headless-бот" scope="KT-3">После MS-1: то же расширение в безголовом Chromium.</m>
+    <m id="MS-4" name="Разнос по машинам" scope="KT-4">Шов capture→queue→stt на два узла.</m>
+  </Milestones>
+
+  <TestStrategy>
+    <t id="TS-1" name="Запись-однажды / реплей">Снять реальный сигналинг (tools/ktalk/cdp-signaling) + короткий аудио-сэмпл дорожек в фикстуры; реплеить в ingest — детерминированный E2E без живой встречи каждый прогон.</t>
+    <t id="TS-2" name="Контрактные тесты">Синтетический CaptureBundle (ext/bot/recording) → проверка нормализации и разметки спикеров.</t>
+    <t id="TS-3" name="Мок-режим">В духе MR_AUDIO_MOCK: подменяемый источник bundle для CI без сети Толка.</t>
+  </TestStrategy>
+
+  <!-- ================= ФАЗЫ ================= -->
+
+  <!-- Phase-KT-0: фундамент, блокирует всё остальное -->
+  <Phase id="KT-0" name="Контракт и локальный приём" gate="Gate-Phase-KT-0" verification="VF-KT-0">
+    <goal>CaptureBundle определён; recorder принимает живой поток + метаданные и кладёт в существующую STT-очередь.</goal>
+    <step id="P9-900" module="M-KT-CONTRACT" status="pending" verify="schema roundtrip + пример валиден">
+      <task>Описать CaptureBundle (JSON Schema) + примеры ext/bot/recording в docs/ (openapi-worker.yaml секция).</task>
+    </step>
+    <step id="P9-901" module="M-KT-INGEST" status="pending" verify="cargo test ingest ws+rest">
+      <task>Ingest-эндпоинт: WS для PCM-чанков по дорожке + REST для метаданных/событий. На 127.0.0.1.</task>
+      <task>Нормализация в CaptureBundle → запись в текущую структуру meeting (tracks, участники).</task>
+    </step>
+    <step id="P9-902" module="M-KT-INGEST,M-CORE" status="pending" verify="E2E синтетический bundle → meeting.md">
+      <task>Проводка в существующую PostProcessQueue: сегмент с participant_key → строка с именем, без диаризации.</task>
+    </step>
+    <step id="P9-903" module="M-PY-WORKER" status="pending" verify="pytest speaker-from-key">
+      <task>markdown_export: спикер = display_name по participant_key; fallback «Вы»/«Собеседник» для kind=mixed/self.</task>
+    </step>
+    <step id="P9-904" module="M-KT-AUTH" status="pending" verify="broker get/set токена, at-rest шифрование">
+      <task>Брокер учётки: localhost-эндпоинт set/get sessionToken; хранение в portable data/ (шифрование); TTL/рефреш.</task>
+    </step>
+    <step id="P9-905" module="M-KT-AUTH,M-KT-EXT" status="pending" verify="live: расширение публикует свежий токен">
+      <task>Писатель: чтение localStorage.session.data.token (+expiresAt) → PUT токена в брокер (по таймеру/изменению).</task>
+      <task>Резервный ручной путь — букмарклет с той же логикой (на случай без расширения).</task>
+    </step>
+  </Phase>
+
+  <!-- Phase-KT-1: Модель 1 — расширение (основная ценность) -->
+  <Phase id="KT-1" name="Модель 1: браузерное расширение" gate="Gate-Phase-KT-1" verification="VF-KT-1" depends="KT-0">
+    <goal>На встрече, где юзер сам, расширение шлёт пер-спикерный PCM + имена в ingest → живой meeting.md с именами.</goal>
+    <step id="P9-910" module="M-KT-EXT" status="pending" verify="load unpacked на *.ktalk.ru">
+      <task>Скелет MV3-расширения: content-script авто-инжект на *.ktalk.ru, хост-permissions, локальный WS-клиент.</task>
+    </step>
+    <step id="P9-911" module="M-KT-EXT" status="pending" verify="хук ловит remote-audio-N">
+      <task>Хук RTCPeerConnection (как в tools/ktalk/cdp-*); на каждую входящую audio-track — AudioWorklet → PCM16.</task>
+      <task>Свой микрофонный трек → kind=self («Вы»).</task>
+    </step>
+    <step id="P9-912" module="M-KT-EXT" status="pending" verify="presence→{key,nick} распарсен">
+      <task>Парсер Jitsi-сигналинга: XMPP presence → endpoint↔{key,nick}; source-add → SSRC/track↔endpoint.</task>
+    </step>
+    <step id="P9-913" module="M-KT-EXT" status="pending" verify="live dominant-speaker events">
+      <task>Подписка на dominant-speaker (bridge-channel) → events[] для разметки активного.</task>
+    </step>
+    <step id="P9-914" module="M-KT-EXT" status="pending" verify="track_id→participant_key стабильно">
+      <task>Связать track → endpoint → participant_key; переназначение слотов при смене говорящих.</task>
+    </step>
+    <step id="P9-915" module="M-KT-EXT,M-KT-INGEST" status="pending" verify="E2E реальная встреча → meeting.md с именами">
+      <task>Отправка CaptureBundle-потока в ingest; проверка на живой встрече 2–3 участника.</task>
+    </step>
+    <step id="P9-916" module="M-KT-EXT" status="pending" verify="3+ одновременно говорящих → каждому своя дорожка">
+      <task>Подтвердить: каждый активный спикер получает свой audio-SSRC (иначе fallback на микс+dominant-speaker).</task>
+    </step>
+  </Phase>
+
+  <!-- Phase-KT-2: Модель 3 — загрузчик записей (независимо, можно параллельно KT-1) -->
+  <Phase id="KT-2" name="Модель 3: загрузчик записей (чистый API)" gate="Gate-Phase-KT-2" verification="VF-KT-2" depends="KT-0">
+    <goal>Без браузера: завершённые записи Толка → аудио → транскрипт в твоём формате.</goal>
+    <step id="P9-920" module="M-KT-REC" status="pending" verify="list + download range">
+      <task>Клиент: GET /api/recordings (пагинация), скачивание /recording-blob/{key}/{quality} с range.</task>
+      <task>Auth: sessionToken из брокера M-KT-AUTH (читатель); 401 → триггер рефреша у писателя.</task>
+    </step>
+    <step id="P9-921" module="M-KT-REC" status="pending" verify="ffmpeg extract wav">
+      <task>Извлечение аудиодорожки из mp4 (ffmpeg) → wav; формирование CaptureBundle(source=recording, kind=mixed).</task>
+    </step>
+    <step id="P9-922" module="M-KT-REC,M-CORE" status="pending" verify="dedup уже обработанных">
+      <task>Инкрементальный опрос: не перекачивать/не перетранскрибировать по recording key.</task>
+    </step>
+    <step id="P9-923" module="M-KT-REC" status="pending" verify="E2E одна запись → transcript (диаризация fallback)">
+      <task>Проводка в транскрипцию; микс → диаризация как fallback-спикеры.</task>
+    </step>
+  </Phase>
+
+  <!-- Phase-KT-3: Модель 2 — headless-бот -->
+  <Phase id="KT-3" name="Модель 2: headless-бот" gate="Gate-Phase-KT-3" verification="VF-KT-3" depends="KT-1">
+    <goal>Безголовый Chromium с расширением из KT-1 и сохранённой учёткой заходит по ссылке, сидит молча, пишет.</goal>
+    <step id="P9-930" module="M-KT-BOT" status="pending" verify="headless joins by url, muted">
+      <task>Puppeteer + --headless=new + --load-extension (расширение KT-1); persisted --user-data-dir.</task>
+      <task>Durable auth: headful-логин один раз, далее headless на профиле (KT-CC-AUTH).</task>
+    </step>
+    <step id="P9-931" module="M-KT-BOT" status="pending" verify="E2E одна встреча headless → meeting.md">
+      <task>Join по ссылке, автоматический mute, старт захвата, выход по завершении/детектору тишины.</task>
+    </step>
+    <step id="P9-932" module="M-KT-BOT" status="pending" verify="N инстансов изолированы">
+      <task>Оркестратор нескольких встреч: по инстансу Chromium на встречу, лимиты по ресурсам.</task>
+    </step>
+    <step id="P9-933" module="M-KT-BOT" status="pending" verify="reconnect при разрыве">
+      <task>Устойчивость: переподключение, протухший токен → re-auth, падение инстанса → рестарт.</task>
+    </step>
+    <step id="P9-934" module="M-KT-BOT" status="pending" verify="graceful stop без потери хвоста">
+      <task>Корректная остановка: дослать остаток PCM, закрыть bundle.</task>
+    </step>
+  </Phase>
+
+  <!-- Phase-KT-4: облако + разделение машин -->
+  <Phase id="KT-4" name="Облако и разнесение по машинам" gate="Gate-Phase-KT-4" verification="VF-KT-4" depends="KT-0,KT-1,KT-2,KT-3">
+    <goal>Нон-стоп захват и «догоняющая» транскрипция на разных узлах; устойчиво к лагу.</goal>
+    <step id="P9-940" module="M-KT-CLOUD" status="pending" verify="bundle в object store + очередь">
+      <task>Заменить файловый шов на object store (S3-совм.) + очередь заданий; CaptureBundle как единица.</task>
+    </step>
+    <step id="P9-941" module="M-KT-CLOUD" status="pending" verify="два узла: capture-box, stt-box">
+      <task>Роли узлов: capture-box (боты/расширение-хост), stt-box (GigaAM-воркеры). Конфиг развёртывания.</task>
+    </step>
+    <step id="P9-942" module="M-KT-CLOUD" status="pending" verify="backpressure: лаг не теряет данные">
+      <task>Нон-стоп сегментация записи; транскрипция тянет из очереди; переполнение → диск/буфер, не потеря.</task>
+    </step>
+    <step id="P9-943" module="M-KT-CLOUD,M-KT-SEC" status="pending" verify="at-rest шифрование + доступ">
+      <task>Шифрование транскриптов/аудио at-rest, разграничение доступа, ретеншн.</task>
+    </step>
+    <step id="P9-944" module="M-KT-CLOUD" status="pending" verify="масштабирование stt-воркеров">
+      <task>Горизонтальное масштабирование воркеров по глубине очереди.</task>
+    </step>
+  </Phase>
+
+  <CriticalPath>P9-900 → P9-901 → P9-902 → P9-904 → P9-910 → P9-911 → P9-912 → P9-914 → P9-915 → P9-930 → P9-940</CriticalPath>
+  <Parallelizable note="KT-2 (загрузчик) не зависит от KT-1 — можно вести параллельно после KT-0 (нужен только брокер P9-904).">KT-2 ∥ KT-1</Parallelizable>
+
+  <OpenDecisions>
+    <d id="OD-1" status="resolved">РЕШЕНО: сохранённый профиль + брокер учётки (M-KT-AUTH), ручной логин один раз, см. KT-CC-AUTH. Integrator-ключ — опционально позже.</d>
+    <d id="OD-2" status="resolved">РЕШЕНО: пока ОДИН узел делает всё, шов — ФАЙЛОВЫЙ (как сейчас). Разнос по машинам — позже;
+      закладываем только абстракцию шва (producer пишет bundle в каталог, consumer читает), чтобы апгрейд
+      до общего FS/SMB → MinIO/очереди не трогал источники. Phase-KT-4 откладывается до потребности.</d>
+    <d id="OD-3" status="resolved">РЕШЕНО: расширение (а не CDP-инъекция) — переиспользуется в Модели 2; CDP остаётся для PoC/сигналинга.</d>
+  </OpenDecisions>
+</KTalkIntegrationPlan>

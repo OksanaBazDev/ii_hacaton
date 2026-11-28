@@ -1,0 +1,299 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  GRACE plan: отзывчивость UI (tray/overlay) и пост-стоп пайплайн (finalize / mix / transcribe).
+  Версия: 1.0.0 | Дата: 2026-05-20
+  Статус: implemented — Phase-UI в development-plan.xml (P7-701…P7-723 done). P7-715, P7-724 — backlog.
+  Связи: M-UI, M-API, M-CORE, M-RECORDER, UC-001, UC-003, UC-004, VF-001
+-->
+<UiPipelineOptimization VERSION="1.0.0" grace-index="docs/grace-index.xml">
+  <meeting-recorder-modules>M-UI,M-API,M-CORE,M-RECORDER</meeting-recorder-modules>
+
+  <ExecutiveSummary>
+    Трей сейчас создаёт все пункты меню с enabled=true и выполняет HTTP через reqwest::blocking
+    прямо в обработчике ПКМ. POST /record/stop синхронно делает finalize WAV + mix и затем
+    await полного transcribe pipeline — клиент ждёт до 30 с. Склейка чанков нужна для
+    audio/mic.wav и прослушивания; STT уже идёт по chunks/*.wav (mixed.wav опционален по tech_task).
+    План: матрица доступности меню по MeetingState, async UI→API, фоновый post-stop без блокировки tray.
+  </ExecutiveSummary>
+
+  <CurrentBehaviorEvidence>
+    <item module="M-UI" path="crates/mr-app/src/tray.rs">
+      assemble_tray_menu: MenuItem::with_id(..., enabled=true) для start/pause/resume/stop;
+      handle_tray_menu: синхронные client.record_* и require_loopback_preflight на потоке меню;
+      build_tray: list_devices_timed(8s) до показа tray; refresh каждые ~8 с пересобирает меню.
+    </item>
+    <item module="M-API" path="crates/mr-api/src/lib.rs">
+      record_stop: core.stop_recording() под Mutex, затем spawn_blocking(run_transcribe_pipeline).await —
+      HTTP-ответ после завершения транскрибации.
+    </item>
+    <item module="M-CORE" path="crates/mr-core/src/orchestrator.rs">
+      stop_recording: flush, finalize mic/system (concat chunks), mix_dual_wav в том же вызове.
+      run_transcribe_pipeline: transcribe_chunk по chunks/mic и chunks/system, merge_transcript.
+    </item>
+    <item spec="tech_task.md">
+      mixed.wav — опционально для прослушивания; не для STT. Чанки — единица для pipeline.
+    </item>
+  </CurrentBehaviorEvidence>
+
+  <!-- ========== Тема 1: доступность кнопок трея ========== -->
+  <UC-UI-TRAY-MENU NAME="TrayMenuGating" priority="high">
+    <purpose>
+      Пункты «Начать запись», «Пауза», «Продолжить», «Остановить» и пост-обработка отражают
+      фактический MeetingState / MeetingStatus и не дают недопустимых действий.
+    </purpose>
+
+    <StateModel source="crates/mr-core/src/state.rs">
+      <state id="Idle">Нет активной сессии в core; можно начать новую запись.</state>
+      <state id="Recording">Идёт захват и запись чанков.</state>
+      <state id="Paused">Захват на паузе, сессия активна.</state>
+      <state id="Finalizing">Краткий переход: flush/finalize (сейчас внутри stop_recording).</state>
+      <state id="Transcribing">Пайплайн STT после стопа.</state>
+      <state id="Summarizing">LLM summary.</state>
+      <state id="Ready">Встреча готова; можно новая запись и re-* действия.</state>
+      <state id="Error">Ошибка; разрешён старт новой записи после сброса.</state>
+    </StateModel>
+
+    <MenuAvailabilityMatrix>
+      <!-- enabled = true | false | hidden (скрыть пункт вместо disabled) -->
+      <row state="Idle" start="true" pause="false" resume="false" stop="false"
+        resummary="last_meeting" retranscribe="last_meeting" devices="true"
+        note="last_meeting: если есть последняя встреча в Ready/Error"/>
+      <row state="Recording" start="false" pause="true" resume="false" stop="true"
+        resummary="false" retranscribe="false" devices="false"
+        note="Смена устройства во время записи — отдельное решение: disable + tooltip"/>
+      <row state="Paused" start="false" pause="false" resume="true" stop="true"
+        resummary="false" retranscribe="false" devices="false"/>
+      <row state="Finalizing" start="false" pause="false" resume="false" stop="false"
+        resummary="false" retranscribe="false" devices="false"
+        note="Показать tooltip «Завершение записи…» на иконке"/>
+      <row state="Transcribing" start="false" pause="false" resume="false" stop="false"
+        resummary="false" retranscribe="false" devices="true"/>
+      <row state="Summarizing" start="false" pause="false" resume="false" stop="false"
+        resummary="false" retranscribe="false" devices="true"/>
+      <row state="Ready" start="true" pause="false" resume="false" stop="false"
+        resummary="true" retranscribe="true" devices="true"/>
+      <row state="Error" start="true" pause="false" resume="false" stop="false"
+        resummary="false" retranscribe="last_meeting" devices="true"/>
+      <always-enabled>folder, settings, quit</always-enabled>
+    </MenuAvailabilityMatrix>
+
+    <Transitions legal="true">
+      <t from="Idle" action="start" to="Recording"/>
+      <t from="Recording" action="pause" to="Paused"/>
+      <t from="Paused" action="resume" to="Recording"/>
+      <t from="Recording|Paused" action="stop" to="Finalizing"/>
+      <t from="Finalizing" action="finalize_done" to="Transcribing|Ready"/>
+      <t from="Transcribing" action="pipeline_ok" to="Ready|Summarizing"/>
+      <t from="Summarizing" action="summary_ok" to="Ready"/>
+      <t from="Ready|Error" action="start" to="Recording"/>
+    </Transitions>
+
+    <ImplementationPlan module="M-UI">
+      <step id="P7-701" status="done"
+        write-scope="crates/mr-app/src/tray.rs, crates/mr-app/src/ui_state.rs (new)"
+        verify="unit: matrix → MenuFlags; playwright: tray disabled attrs or snapshot labels">
+        <task>Тип TrayMenuFlags { start, pause, resume, stop, resummary, retranscribe, devices }.</task>
+        <task>fn menu_flags_from_meeting_state(MeetingState, has_last_meeting) -> TrayMenuFlags.</task>
+        <task>assemble_tray_menu(..., flags) — третий аргумент MenuItem enabled.</task>
+        <task>Скрывать pause+resume взаимоисключающе (hidden vs disabled — выбрать disabled для простоты).</task>
+      </step>
+      <step id="P7-702" status="done"
+        write-scope="crates/mr-app/src/tray.rs, spawn_tray_status_loop"
+        verify="manual: при Recording pause enabled, start disabled; лог [UI][tray][BLOCK_TRAY_MENU_SYNC]">
+        <task>Парсить state из GET /health поле state (уже Debug MeetingState).</task>
+        <task>Каждый тик status loop (1 с): при смене state — rebuild menu с новыми flags (как device refresh).</task>
+        <task>Не вызывать list_devices на каждом тике — только при смене state или раз в N сек для devices.</task>
+      </step>
+      <step id="P7-703" status="done"
+        write-scope="crates/mr-api/src/lib.rs health response"
+        verify="GET /health returns state enum string + meeting_id + status storage">
+        <task>Расширить /health: state как snake_case, active_meeting_id, storage_status для UI без list_meetings.</task>
+      </step>
+    </ImplementationPlan>
+
+    <LogMarkers>
+      <required>[UI][tray][BLOCK_TRAY_MENU_SYNC] state=… flags=…</required>
+      <required>[UI][tray][BLOCK_TRAY_ACTION_DISABLED] id=… state=…</required>
+      <forbidden>enabled start при state=Recording (тест сценарий)</forbidden>
+    </LogMarkers>
+  </UC-UI-TRAY-MENU>
+
+  <!-- ========== Тема 2: лаги UI ========== -->
+  <UC-UI-RESPONSIVENESS NAME="UiResponsiveness" priority="high">
+    <purpose>Tray и overlay не блокируются долгими I/O: API, preflight, enumerate devices, core lock.</purpose>
+
+    <Hotspots severity="critical">
+      <hotspot id="H1" path="tray.rs handle_tray_menu">
+        Синхронный reqwest::blocking + preflight_portaudio_kit_ready на потоке события меню → лаг ПКМ/клик.
+      </hotspot>
+      <hotspot id="H2" path="mr-api record_stop">
+        await transcribe pipeline в HTTP handler → record_stop до минут блокирует ApiClient (timeout 30s).
+      </hotspot>
+      <hotspot id="H3" path="orchestrator stop_recording">
+        concat_wav_chunks ×2 + mix_dual_wav в stop до ответа API (растёт с длительностью встречи).
+      </hotspot>
+      <hotspot id="H4" path="mr-api health">
+        core.lock().unwrap() + spawn_blocking worker health каждую секунду из tray loop → конкуренция со stop.
+      </hotspot>
+      <hotspot id="H5" path="tray build_tray + refresh">
+        list_devices_timed(8s) + assemble_tray_menu + set_menu на main thread → задержка первого ПКМ / periodic hitch.
+      </hotspot>
+      <hotspot id="H6" path="commands.rs Tauri invoke">
+        Многие команды settings используют reqwest::blocking на webview thread (отдельный от tray, тот же риск).
+      </hotspot>
+    </Hotspots>
+
+    <ArchitectureOptions>
+      <option id="A" name="Minimal" risk="low">
+        spawn std::thread для tray record_start/stop; API record_stop без await transcribe; finalize в spawn_blocking.
+      </option>
+      <option id="B" name="Structured" risk="medium" selected="true">
+        UiCommandBus: tray/overlay отправляет Command, worker thread + oneshot; API 202 + job id; RwLock на MeetingState.
+      </option>
+      <option id="C" name="Full async" risk="high">
+        tokio в mr-app, async ApiClient — отложить до стабилизации A/B.
+      </option>
+    </ArchitectureOptions>
+
+    <ImplementationPlan>
+      <step id="P7-711" status="done" module="M-UI"
+        write-scope="crates/mr-app/src/tray.rs"
+        verify="trace: клик stop → немедленный BLOCK_TRAY_ACTION_QUEUED; меню отзывается &lt;200ms">
+        <task>handle_tray_menu: для start/pause/resume/stop — std::thread::spawn + ApiClient в фоне.</task>
+        <task>Optimistic: сразу set_tray_recording / disable кнопки через flags Finalizing.</task>
+        <task>Ошибки API → notify::show_warning на main via run_on_main_thread.</task>
+      </step>
+      <step id="P7-712" status="done" module="M-API"
+        write-scope="crates/mr-api/src/lib.rs"
+        verify="POST /record/stop returns &lt;2s on 15min meeting mock; transcribe continues async">
+        <task>record_stop: после stop_recording отпустить lock; transcribe в tokio::spawn без .await в handler.</task>
+        <task>Ответ 202 { id, status: "transcribing" } сразу после finalize или раньше (см. P7-722).</task>
+      </step>
+      <step id="P7-713" status="done" module="M-API"
+        write-scope="crates/mr-api/src/lib.rs health"
+        verify="health не держит core Mutex &gt;1ms при активном transcribe">
+        <task>core.state() через AtomicEnum или RwLock&lt;MeetingState&gt; только для чтения health.</task>
+        <task>Worker health — кэш 5 с, не каждый poll tray.</task>
+      </step>
+      <step id="P7-714" status="done" module="M-UI"
+        write-scope="crates/mr-app/src/tray.rs build_tray"
+        verify="startup tray &lt;500ms; devices submenu placeholder">
+        <task>build_tray: меню без enumerate; devices = «Загрузка…» disabled; refresh_tray_device_menu сразу после show.</task>
+        <task>refresh interval devices: 60s или по открытию submenu (если API Tauri позволит).</task>
+      </step>
+      <step id="P7-715" status="pending" module="M-UI"
+        write-scope="crates/mr-app/src/commands.rs"
+        verify="playwright settings: кнопки не freeze &gt;1s при test-llm">
+        <task>Аудит Tauri commands: blocking HTTP → spawn_blocking + async invoke pattern.</task>
+      </step>
+    </ImplementationPlan>
+
+    <LogMarkers>
+      <required>[UI][tray][BLOCK_TRAY_ACTION_QUEUED] action=stop</required>
+      <required>[API][recordStop][BLOCK_STOP_ACCEPTED] meeting_id=… async_transcribe=true</required>
+      <required>[Core][stopRecording][BLOCK_FINALIZE_DEFERRED] branch=background</required>
+      <forbidden>record_stop handler awaits full transcribe (regression test)</forbidden>
+    </LogMarkers>
+  </UC-UI-RESPONSIVENESS>
+
+  <!-- ========== Тема 3: чанки, склейка, mix ========== -->
+  <UC-PIPELINE-POSTSTOP NAME="PostStopPipeline" priority="medium">
+    <purpose>
+      Понять зачем concat/mix, не блокировать UI; подготовить real-time STT по чанкам без лишней работы на стопе.
+    </purpose>
+
+    <DataFlowAsIs>
+      <during-recording>
+        ingest → DualTrackRecorder → chunks/mic/*.wav, chunks/system/*.wav (каждые chunk_duration_sec).
+      </during-recording>
+      <on-stop sync="true">
+        flush_pending → finalize → concat → audio/mic.wav, audio/system.wav → mix_dual_wav → audio/mixed.wav.
+      </on-stop>
+      <transcribe>
+        transcribe_track_chunks по списку chunks/*/NNNNNN.wav; merge_transcript (текст, не аудио).
+      </transcribe>
+    </DataFlowAsIs>
+
+    <WhyKeepFinalize>
+      <reason>Экспорт целых дорожек для прослушивания, recovery, внешние инструменты (tech_task §структура папки).</reason>
+      <reason>Re-transcribe offline может использовать wav или chunks — сейчас chunks.</reason>
+      <not-required-for-stt>run_transcribe_pipeline не читает mixed.wav и не требует mic.wav/system.wav.</not-required-for-stt>
+    </WhyKeepFinalize>
+
+    <OptimizationPhases>
+      <phase id="RT-0" name="Defer heavy work" priority="1">
+        <change>stop_recording: остановить capture + flush chunks; finalize+mix в std::thread / tokio::spawn_blocking.</change>
+        <change>UI получает быстрый стоп; статус Transcribing на storage сразу.</change>
+        <config key="audio.defer_finalize_on_stop" default="true"/>
+      </phase>
+      <phase id="RT-1" name="Optional mixed.wav" priority="2">
+        <change>config audio.write_mixed_wav: bool — skip mix на стопе если false.</change>
+        <change>Ленивый mix по запросу CLI/API «export mixed».</change>
+      </phase>
+      <phase id="RT-2" name="Streaming transcribe" priority="3" future="true">
+        <change>При закрытии каждого chunk → POST transcribe_chunk в фоне (очередь), merge инкрементальный.</change>
+        <change>На stop только merge + ready; без полного прохода всех чанков.</change>
+        <module>M-CORE,M-PY-WORKER,M-IPC</module>
+      </phase>
+      <phase id="RT-3" name="Skip full concat for STT-only" priority="4" optional="true">
+        <change>Если stt.enabled &amp;&amp; !export_full_wav — пропустить concat на стопе, оставить только chunks.</change>
+      </phase>
+    </OptimizationPhases>
+
+    <ImplementationPlan>
+      <step id="P7-721" status="done" module="M-CORE"
+        write-scope="crates/mr-core/src/orchestrator.rs, docs/technology.xml"
+        verify="cargo test -p mr-core -- stop_async; marker BLOCK_FINALIZE_DEFERRED">
+        <task>Разделить stop_capture() и finalize_audio_files(); второе — фоновая Job.</task>
+      </step>
+      <step id="P7-722" status="done" module="M-API"
+        write-scope="crates/mr-api/src/lib.rs"
+        verify="POST /record/stop &lt;500ms; meeting.json status transcribing; finalize completes in background">
+        <task>record_stop: stop capture sync minimal; enqueue FinalizeJob + TranscribeJob.</task>
+      </step>
+      <step id="P7-723" status="done" module="M-CONFIG"
+        write-scope="crates/mr-config, config.yaml.example"
+        verify="config roundtrip audio.write_mixed_wav, audio.defer_finalize_on_stop">
+        <task>Документировать в tech_task: mixed опционален; STT = chunks.</task>
+      </step>
+      <step id="P7-724" status="superseded" module="M-CORE,M-PY-WORKER"
+        superseded-by="docs/realtime-transcription-plan.xml P8-811">
+        <task>Очередь transcribe per chunk — перенесено в Phase-RT (P8-811…P8-813).</task>
+      </step>
+    </ImplementationPlan>
+
+    <LogMarkers>
+      <required>[Core][stopRecording][BLOCK_CAPTURE_STOPPED]</required>
+      <required>[Core][finalizeJob][BLOCK_FINALIZE_START] chunks_mic=N</required>
+      <required>[Core][finalizeJob][BLOCK_FINALIZE_OK]</required>
+      <optional>[Core][stopRecording][BLOCK_MIXED_WAV_SKIP] reason=config</optional>
+    </LogMarkers>
+  </UC-PIPELINE-POSTSTOP>
+
+  <Verification id="VF-UI-001">
+    <scenario id="S1" kind="success">Idle: start enabled, pause/resume/stop disabled.</scenario>
+    <scenario id="S2" kind="success">Recording: pause+stop enabled, start disabled.</scenario>
+    <scenario id="S3" kind="success">Tray stop: menu отклик &lt;300ms; API 202 &lt;2s на тестовой встрече 10 мин.</scenario>
+    <scenario id="S4" kind="success">После stop без ожидания transcribe: state Transcribing в /health, UI не frozen.</scenario>
+    <scenario id="S5" kind="failure">Forbidden: start при Recording (409 + menu disabled).</scenario>
+    <scenario id="S6" kind="success">STT pipeline: transcribe вызывается по chunks; mixed.wav отсутствует при write_mixed_wav=false.</scenario>
+    <commands>
+      <cmd>cargo test -p mr-app -- tray_menu_flags</cmd>
+      <cmd>cargo test -p mr-api -- record_stop_async</cmd>
+      <cmd>npx playwright test tests/e2e/tray-actions.spec.ts</cmd>
+    </commands>
+  </Verification>
+
+  <ExecutionOrder recommended="true">
+    <wave order="1">P7-712, P7-711, P7-713 — снять главный лаг stop/клик</wave>
+    <wave order="2">P7-701, P7-702, P7-703 — матрица меню</wave>
+    <wave order="3">P7-721, P7-722, P7-723 — finalize/mix в фоне</wave>
+    <wave order="4">P7-714, P7-715, P7-724 — полировка и RT-STT</wave>
+  </ExecutionOrder>
+
+  <GraphDelta>
+    <annotation module="M-UI">fn-menuFlagsFromState, fn-refreshTrayMenuForState</annotation>
+    <annotation module="M-API">fn-recordStopAsync, type-HealthStateV2</annotation>
+    <annotation module="M-CORE">fn-finalizeAudioJob, fn-stopCaptureFast</annotation>
+  </GraphDelta>
+</UiPipelineOptimization>

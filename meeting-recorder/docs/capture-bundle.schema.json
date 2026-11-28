@@ -1,0 +1,56 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://meeting-recorder/ktalk/capture-bundle.schema.json",
+  "title": "CaptureBundle",
+  "description": "Нормализованный шов capture↔transcription. Зеркало crates/mr-ktalk/src/bundle.rs (M-KT-CONTRACT).",
+  "type": "object",
+  "required": ["schema_version", "meeting_id", "source", "started_at"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "meeting_id": { "type": "string", "minLength": 1, "description": "room-уникальный id встречи" },
+    "source": { "type": "string", "enum": ["ext", "bot", "recording"] },
+    "title": { "type": "string" },
+    "started_at": { "type": "string", "description": "RFC3339" },
+    "participants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "display_name"],
+        "additionalProperties": false,
+        "properties": {
+          "key": { "type": "string", "description": "ключ Контура, == createdBy.key в API записей" },
+          "display_name": { "type": "string" },
+          "endpoint_id": { "type": "string", "description": "MUC-resource endpoint id из presence" }
+        }
+      }
+    },
+    "tracks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["track_id", "kind"],
+        "additionalProperties": false,
+        "properties": {
+          "track_id": { "type": "string" },
+          "participant_key": { "type": "string" },
+          "kind": { "type": "string", "enum": ["per_speaker", "mixed", "self"] },
+          "ssrc": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["t_ms", "kind"],
+        "additionalProperties": false,
+        "properties": {
+          "t_ms": { "type": "integer", "minimum": 0 },
+          "kind": { "type": "string", "enum": ["join", "leave", "dominant_speaker"] },
+          "participant_key": { "type": "string" }
+        }
+      }
+    }
+  }
+}

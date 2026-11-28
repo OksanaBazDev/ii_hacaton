@@ -1,0 +1,23 @@
+# Контекст — корень репозитория; в образ нужны только Rust-исходники и манифесты.
+# (mr-app/UI, клиенты, python-worker и данные не копируются: сборка идёт только для -p mr-service.)
+target
+data
+dist-share
+clients
+python-worker
+tools
+docker/*
+!docker/linux/config.yaml
+templates
+docs
+tests
+scripts
+**/node_modules
+**/.venv
+**/__pycache__
+**/.profile*
+**/*.wav
+**/*.log
+*.log
+.git
+.idea

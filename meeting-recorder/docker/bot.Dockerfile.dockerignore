@@ -1,0 +1,20 @@
+# Контекст — корень репозитория. Боту нужны только клиент, inject-скрипты и CDP-движок.
+target
+data
+dist-share
+python-worker
+crates
+docs
+tests
+scripts
+templates
+docker/*
+**/node_modules
+**/.venv
+**/__pycache__
+clients/ktalk-bot/.profile*
+**/*.log
+*.log
+.git
+.idea
+*.y4m

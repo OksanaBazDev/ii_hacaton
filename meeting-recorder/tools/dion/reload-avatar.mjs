@@ -1,0 +1,11 @@
+﻿import { attachCapture } from '../../tools/ktalk/cdp-core.mjs'
+const cap = await attachCapture({ port: 9333, broker: 'http://127.0.0.1:17340', platform: 'dion', log: ()=>{} })
+const { targetInfos } = await cap.send('Target.getTargets')
+const av = targetInfos.find(t=>t.url.includes('8770/stream'))
+const { sessionId } = await cap.send('Target.attachToTarget', { targetId: av.targetId, flatten: true })
+await cap.send('Page.bringToFront', {}, sessionId)
+await cap.send('Page.reload', {}, sessionId)
+await new Promise(r=>setTimeout(r,20000))
+const r = await cap.send('Runtime.evaluate', { expression: `(()=>{const v=document.querySelector('#simli');return JSON.stringify({badge:document.getElementById('badge')?.textContent, video:{w:v?.videoWidth,h:v?.videoHeight,ready:v?.readyState}})})()`, returnByValue: true }, sessionId)
+console.log(r.result.value)
+cap.close()

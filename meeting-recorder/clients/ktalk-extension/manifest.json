@@ -1,0 +1,92 @@
+{
+  "manifest_version": 3,
+  "name": "Meeting Recorder — захват ВКС",
+  "version": "0.6.0",
+  "description": "Захват аудио встреч + имена спикеров (Контур.Толк, Dion, Телемост, MTS Link) в локальный meeting-recorder.",
+  "host_permissions": [
+    "https://*.ktalk.ru/*",
+    "https://*.dion.vc/*",
+    "https://telemost.yandex.ru/*",
+    "https://telemost.360.yandex.ru/*",
+    "https://*.mts-link.ru/*",
+    "http://127.0.0.1/*"
+  ],
+  "permissions": [
+    "storage",
+    "cookies",
+    "alarms",
+    "scripting"
+  ],
+  "background": {
+    "service_worker": "sw.js",
+    "type": "module"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["mtslink-worklet.js"],
+      "matches": ["https://*.mts-link.ru/*"]
+    }
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.ktalk.ru/*"
+      ],
+      "js": [
+        "inject-main.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://dion.vc/*"
+      ],
+      "js": [
+        "dion-main.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://telemost.yandex.ru/*",
+        "https://telemost.360.yandex.ru/*"
+      ],
+      "js": [
+        "telemost-main.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://*.mts-link.ru/*"
+      ],
+      "js": [
+        "mtslink-main.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://*.ktalk.ru/*",
+        "https://dion.vc/*",
+        "https://telemost.yandex.ru/*",
+        "https://telemost.360.yandex.ru/*",
+        "https://*.mts-link.ru/*"
+      ],
+      "js": [
+        "bridge-isolated.js"
+      ],
+      "world": "ISOLATED",
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}

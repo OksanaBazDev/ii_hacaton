@@ -1,0 +1,11 @@
+﻿import { attachCapture } from '../../tools/ktalk/cdp-core.mjs'
+const cap = await attachCapture({ port: 9333, broker: 'http://127.0.0.1:17340', platform: 'dion', log: ()=>{} })
+const sid = await cap.waitPageSession()
+const click = (id) => cap.send('Runtime.evaluate', { expression: `(()=>{const e=document.getElementById('${id}'); if(e){e.click();return true}return false})()`, returnByValue: true }, sid)
+console.log('cam off:', (await click('btn-camera-on')).result.value)
+await new Promise(r=>setTimeout(r,700))
+console.log('cam on:', (await click('btn-camera-off')).result.value)
+await new Promise(r=>setTimeout(r,1200))
+await cap.evalOnPage('window.__mrAvatarEnsure && window.__mrAvatarEnsure()')
+console.log('senders:', JSON.stringify((await cap.send('Runtime.evaluate', { expression: `(()=>{const pc=window.__mrPcs?.[0];return pc?pc.getSenders().map(s=>s.track?s.track.kind+':'+s.track.label.slice(0,20):'-'):'no'})()`, returnByValue: true }, sid)).result.value))
+cap.close()

@@ -1,0 +1,5 @@
+# PoC-артефакты с ПДн (имена, ключи, JID) и временные профили — не коммитим
+watch.log
+*.log
+*.capture.json
+cdp-profile/

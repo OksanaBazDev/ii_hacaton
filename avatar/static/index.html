@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Аватар · панель управления</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#0d1117;color:#e6edf3;font-family:Segoe UI,Arial,sans-serif}
+  .wrap{display:grid;grid-template-columns:minmax(320px,1fr) 640px;gap:24px;padding:24px;max-width:1500px;margin:0 auto}
+  h1{font-size:19px;margin:0 0 4px}
+  .sub{color:#8b949e;font-size:13px;margin-bottom:18px}
+  textarea{width:100%;height:190px;background:#0b0f14;color:#e6edf3;border:1px solid #26303b;border-radius:10px;padding:12px;font:15px/1.45 Segoe UI,Arial,sans-serif;resize:vertical}
+  textarea:focus{outline:none;border-color:#3b82f6}
+  .row{display:flex;gap:10px;margin-top:12px;align-items:center;flex-wrap:wrap}
+  button{border:0;border-radius:9px;padding:11px 18px;font-size:14px;font-weight:600;cursor:pointer}
+  .primary{background:#2f81f7;color:#fff}.primary:hover{background:#3b8bf8}
+  .ghost{background:#161b22;color:#c9d1d9;border:1px solid #26303b}.ghost:hover{background:#1c2330}
+  .status{margin-top:14px;font-size:13px;color:#8b949e;min-height:20px}
+  .pill{display:inline-block;padding:2px 8px;border-radius:999px;background:#161b22;border:1px solid #26303b;margin-right:6px}
+  .ok{color:#3fb950}.err{color:#f85149}
+  .preview{background:#000;border:1px solid #26303b;border-radius:10px;overflow:hidden;position:relative;aspect-ratio:16/9}
+  .preview iframe{width:100%;height:100%;border:0;display:block}
+  .cap{color:#8b949e;font-size:12px;margin:8px 0 0}
+  code{background:#161b22;padding:1px 5px;border-radius:5px;font-size:12px}
+  a{color:#58a6ff}
+  .tips{margin-top:18px;font-size:12.5px;line-height:1.6;color:#8b949e}
+  .tips b{color:#c9d1d9}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <h1>Аватар на созвоне</h1>
+    <div class="sub">Текст → речь клоном голоса → видео-поток. Нажмите «Сказать».</div>
+
+    <textarea id="text" placeholder="Вставьте реплику на русском…">Здравствуйте! Я помощник руководителя. Сегодня на собрании у нас следующая повестка: итоги недели, статус продаж SMB, вендоры и продвижение, бюджет Q1. Начнём с итогов и решений, которые ждут только руководителя.</textarea>
+
+    <div class="row">
+      <button class="primary" id="say">Сказать</button>
+      <button class="ghost" id="stop">Стоп</button>
+      <button class="ghost" id="demo">Тестовая фраза</button>
+      <button class="ghost" id="unmute">Включить звук</button>
+          </div>
+
+    <div class="status" id="status"></div>
+    <div class="status" id="meta"></div>
+
+    
+  </div>
+
+  <div>
+    <div class="preview"><iframe id="avatar-stream" src="stream?clean=1&sound=1&v=5" allow="autoplay"></iframe></div>
+    <div class="cap">Этот же экран захватывает OBS. Нажмите на экран аватара один раз — включится звук.</div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id)
+const statusEl = $('status'), metaEl = $('meta')
+
+async function refresh() {
+  try {
+    const r = await fetch('api/info')
+    const s = await r.json()
+    metaEl.innerHTML =
+      `<span class="pill">голос: ${s.voice}</span>` +
+      `<span class="pill">аватар: ${s.renderer}</span>` +
+      `<span class="pill ${s.photo_ready ? 'ok' : 'err'}">фото: ${s.photo_ready ? 'готово' : 'нет'}</span>` +
+      `<span class="pill ${s.voice_sample ? 'ok' : 'err'}">образец голоса: ${s.voice_sample ? 'есть' : 'нет'}</span>`
+  } catch (e) {
+    metaEl.textContent = 'сервер недоступен'
+  }
+}
+refresh()
+
+async function say(text) {
+  statusEl.textContent = 'синтез…'
+  const r = await fetch('api/speak', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) })
+  const j = await r.json()
+  statusEl.textContent = j.ok ? `отправлено фраз: ${j.sentences}` : ('ошибка: ' + (j.reason || '?'))
+}
+
+$('unmute').onclick = () => { try { $('avatar-stream')?.contentWindow?.__avatarEnable?.() } catch (e) {} }
+$('say').onclick = () => {
+  try { document.querySelector('.preview iframe')?.contentWindow?.__avatarEnable?.() } catch (e) {}
+  say($('text').value)
+}
+$('stop').onclick = async () => { await fetch('api/stop', { method: 'POST' }); statusEl.textContent = 'остановлено' }
+$('demo').onclick = () => {
+  $('text').value = 'Проверка связи. Раз, два, три. Это тестовая фраза для проверки задержки и синхронизации звука.'
+  say($('text').value)
+}
+</script>
+</body>
+</html>

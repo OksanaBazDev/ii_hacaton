@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OperationalPackets VERSION="1.1.0" grace-index="docs/grace-index.xml">
+  <ExecutionPacketTemplate>
+    <ExecutionPacket>
+      <plan-step-id>P2-207</plan-step-id>
+      <module-id>M-RECORDER</module-id>
+      <module-name>Recorder</module-name>
+      <purpose>Implement pause/resume (plan step P2-207); VF-003.</purpose>
+      <write-scope>
+        <file-1>crates/mr-recorder/src/lib.rs</file-1>
+        <file-2>crates/mr-recorder/tests/recorder_test.rs</file-2>
+      </write-scope>
+      <contract-excerpt><![CDATA[
+PURPOSE: Chunk rotation, pause, finalize wav.
+OUTPUTS: chunk_paths under meeting folder chunks/{mic|system}/NNNNNN.wav
+ERRORS: RECORDER_NOT_ACTIVE, DISK_FULL
+      ]]></contract-excerpt>
+      <graph-entry-excerpt><![CDATA[
+<M-RECORDER NAME="Recorder" TYPE="CORE_LOGIC" STATUS="in-progress">
+  <depends>M-AUDIO, M-STORAGE, M-CONFIG</depends>
+  <verification-ref>V-M-RECORDER</verification-ref>
+</M-RECORDER>
+      ]]></graph-entry-excerpt>
+      <dependency-contract-summaries>
+        <dependency-1 module="M-AUDIO">readFrames → PCM 16kHz mono stream.</dependency-1>
+        <dependency-2 module="M-STORAGE">updateStatus, paths for chunk files.</dependency-2>
+      </dependency-contract-summaries>
+      <verification-excerpt><![CDATA[
+Plan: P2-207 verify=cargo test -p mr-recorder -- pause_resume
+V-M-RECORDER: BLOCK_PAUSE, BLOCK_RESUME
+VF-003: forbidden BLOCK_CHUNK_WRITE during pause
+      ]]></verification-excerpt>
+      <assumptions>
+        <assumption-1>M-AUDIO mock available in tests.</assumption-1>
+        <assumption-2>chunk_duration_sec read from M-CONFIG.</assumption-2>
+      </assumptions>
+      <stop-conditions>
+        <condition-1>Stop if new dependency outside technology.xml.</condition-1>
+        <condition-2>Stop if meeting folder layout changes without tech_task.md update.</condition-2>
+      </stop-conditions>
+      <retry-budget>2</retry-budget>
+      <checkpoint-fields>
+        <field-1>assumptions-kept</field-1>
+        <field-2>commands-run</field-2>
+        <field-3>evidence-captured</field-3>
+        <field-4>next-action</field-4>
+      </checkpoint-fields>
+      <expected-graph-delta-fields>
+        <field-1>annotations fn-writeChunk fn-finalizeAudio</field-1>
+        <field-2>CrossLink M-RECORDER → M-STORAGE</field-2>
+      </expected-graph-delta-fields>
+      <expected-verification-delta-fields>
+        <field-1>test-files recorder_test.rs</field-1>
+        <field-2>required-log-markers BLOCK_PAUSE BLOCK_RESUME</field-2>
+      </expected-verification-delta-fields>
+    </ExecutionPacket>
+  </ExecutionPacketTemplate>
+
+  <GraphDeltaTemplate>
+    <GraphDelta module="M-RECORDER">
+      <imports-added>
+        <import-1>M-AUDIO</import-1>
+        <import-2>M-STORAGE</import-2>
+      </imports-added>
+      <imports-removed />
+      <exports-added>
+        <export-1>write_chunk</export-1>
+        <export-2>finalize_audio</export-2>
+      </exports-added>
+      <exports-removed />
+      <annotations-added>
+        <annotation-1>&lt;fn-writeChunk PURPOSE="Пишет chunk mic/system" /&gt;</annotation-1>
+      </annotations-added>
+      <annotations-removed />
+      <cross-links-added>
+        <CrossLink from="M-RECORDER" to="M-AUDIO" relation="reads-pcm" />
+        <CrossLink from="M-RECORDER" to="M-STORAGE" relation="writes-chunk-paths" />
+      </cross-links-added>
+      <cross-links-removed />
+    </GraphDelta>
+  </GraphDeltaTemplate>
+
+  <VerificationDeltaTemplate>
+    <VerificationDelta module="M-RECORDER">
+      <test-files-added>
+        <file-1>crates/mr-recorder/tests/recorder_test.rs</file-1>
+      </test-files-added>
+      <test-files-removed />
+      <module-checks>
+        <command-1>cargo test -p mr-recorder</command-1>
+      </module-checks>
+      <required-log-markers>
+        <marker-1>[Recorder][start][BLOCK_START]</marker-1>
+        <marker-2>[Recorder][finalize][BLOCK_FINALIZE]</marker-2>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>Pause path must not emit BLOCK_CHUNK_WRITE until resume.</assertion-1>
+      </required-trace-assertions>
+    </VerificationDelta>
+  </VerificationDeltaTemplate>
+
+  <FailurePacketTemplate>
+    <FailurePacket>
+      <scenario>VF-001: Stop does not produce Transcript section.</scenario>
+      <contract-ref>M-CORE / V-M-CORE / VF-001</contract-ref>
+      <expected-evidence>
+        <marker-1>[Recorder][finalize][BLOCK_FINALIZE]</marker-1>
+        <marker-2>[PyWorker][mergeTranscript][BLOCK_MERGE]</marker-2>
+      </expected-evidence>
+      <observed-evidence>
+        <log-1>[Recorder][finalize][BLOCK_FINALIZE] present</log-1>
+        <trace-1>finalizing → transcribing → error without BLOCK_MERGE</trace-1>
+      </observed-evidence>
+      <first-divergent-block>M-IPC BLOCK_HEALTH_FAIL or M-PY-WORKER STT</first-divergent-block>
+      <suggested-next-action>Check worker on :17341; inspect meeting.json stt.error; retry POST /meetings/{id}/transcribe.</suggested-next-action>
+    </FailurePacket>
+  </FailurePacketTemplate>
+
+  <CheckpointReportTemplate>
+    <CheckpointReport>
+      <scope>M-RECORDER / P2-207</scope>
+      <assumptions-kept>
+        <item-1>Audio mock used; no real WASAPI in CI.</item-1>
+      </assumptions-kept>
+      <commands-run>
+        <command-1>cargo test -p mr-recorder</command-1>
+      </commands-run>
+      <evidence-captured>
+        <item-1>BLOCK_FINALIZE emitted once in finalize test.</item-1>
+      </evidence-captured>
+      <retry-budget-used>0</retry-budget-used>
+      <next-action>Sync graph STATUS planned→done; proceed M-CORE pipeline hook.</next-action>
+    </CheckpointReport>
+  </CheckpointReportTemplate>
+</OperationalPackets>

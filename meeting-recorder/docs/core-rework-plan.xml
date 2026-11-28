@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Phase-RW: переработка ядра после аудита 2026-10-21. Заменяет Phase-AM (portaudio-kit), Phase-RT-1/2 (live STT 5s + overlap merge). -->
+<CoreReworkPlan VERSION="1.0.0" DATE="2026-10-21" development-plan="docs/development-plan.xml#Phase-RW">
+
+  <Audit source="dist/MeetingRecorder-portable/data (логи 2026-05-23, 6 встреч)">
+    <finding id="A-1" severity="P0">system.wav = 100% цифровой ноль во всех встречах: loopback писался с не-default устройства (helper выбирал «Динамик ПК 2nd output», default = «Наушники»).</finding>
+    <finding id="A-2" severity="P0">mic: dead Intel SST sub-endpoint → PaErrorCode -9996 → fallback sd.rec poll (пересоздание потока каждые 0.8 с) → дыры, zero-fill, дропы тиков; ресемплинг прореживанием без фильтра.</finding>
+    <finding id="A-3" severity="P0">IAudioClient::Initialize → 0x80070057 для ЛЮБОГО захвата (mic и loopback) в неподписанных процессах (наши exe, python.exe), при этом тот же вызов в powershell.exe → S_OK. Причина: Kaspersky Endpoint Security (защита аудиопотока для недоверенных программ). Не обходится кодом — требуется доверие в KES.</finding>
+    <finding id="A-4" severity="P0">Каждый mic-чанк /transcribe_chunk ≈43 с (pure-Python cross-correlation в bleed_gate до проверки enabled) → 30 с таймаут; ответы-зомби дописывают дубли сегментов.</finding>
+    <finding id="A-5" severity="P0">Post-stop pipeline держит Mutex&lt;CoreOrchestrator&gt; всё время; ошибки не переводят статус в error; выход приложения убивает pipeline → встречи навсегда в transcribing/finalizing.</finding>
+    <finding id="A-6" severity="P1">5 с окна + 2 с overlap + fuzzy merge режут слова и дублируют текст.</finding>
+    <finding id="A-7" severity="P1">config.yaml перечитывается ~2 раза/с (13 991 раз за 2 ч), tray poll 1 Гц, Python-процесс для списка устройств раз в минуту, синхронные Tauri-команды на UI-потоке.</finding>
+    <finding id="A-8" severity="P2">Детектор — заглушка (нет перечисления audio sessions); «gigaam-v3-onnx» фактически грузит PyTorch.</finding>
+  </Audit>
+
+  <Superposition>
+    <criteria>надёжность захвата; честные статусы; скорость STT на CPU; простота (меньше кода и процессов); тестируемость без железа.</criteria>
+    <concept id="C-1" name="Чинить точечно">Оставить portaudio-kit + live STT, исправить bleed_gate и таймауты. Минус: 8 путей захвата и Python helper остаются, A-1/A-2 корнем не лечатся.</concept>
+    <concept id="C-2" name="Один WASAPI-путь + post-stop STT (выбран)">In-process WASAPI shared/polling на mix-формате, свой ресемплер, пары кадров mic/system по часам mic; запись в rolling chunks; после Stop — отдельная очередь post-processing: concat → worker job (Silero VAD + GigaAM-v3 ONNX через onnx-asr) → merged.json/meeting.md. Плюсы: один процесс захвата, нет live-таймаутов, VAD-сегменты по паузам дают целые фразы.</concept>
+    <concept id="C-3" name="Live STT на VAD-сегментах">Как C-2, но STT во время записи. Минус: спека не требует live, нагрузка CPU во время звонка, сложнее lifecycle.</concept>
+    <selected>C-2. Live STT убран: §8.1 «Live transcript не показываем, задержка не регламентируется».</selected>
+  </Superposition>
+
+  <Decisions>
+    <D-1>Захват: crate wasapi 0.23, StreamMode::PollingShared{autoconvert:false, buffer 200ms}, GetMixFormat; loopback = default render endpoint (eConsole); mic = default capture или devices.microphone_id (подстрока имени/ID). Проверено: тот же набор параметров даёт S_OK в доверенном процессе.</D-1>
+    <D-2>Блокировка захвата (все Initialize → E_INVALIDARG/E_ACCESSDENIED) классифицируется как CaptureBlocked с русским сообщением про антивирус/доверенные программы; запись НЕ стартует молча с нулями.</D-2>
+    <D-3>Ресемплинг: собственный band-limited windowed-sinc ресемплер (без новых crate), фаза сохраняется между блоками.</D-3>
+    <D-4>Пары кадров: такт = 100 мс по mic; system буфер zero-fill если loopback молчит (WASAPI не отдаёт пакеты в тишине), обрезка при накоплении &gt; 500 мс (дрейф часов).</D-4>
+    <D-5>Recorder: rolling chunks 30 с без overlap (chunk_overlap_sec игнорируется → 0) для crash-recovery; finalize = concat.</D-5>
+    <D-6>STT: onnx-asr 0.12 (+onnxruntime CPU), модели istupakov/gigaam-v3-onnx: gigaam-v3-e2e-rnnt (default, пунктуация+нормализация), gigaam-v3-e2e-ctc (быстрее). VAD istupakov/silero-vad-onnx. Модели в data/models/&lt;variant&gt; (portable). Старые id (gigaam-v3-onnx, *-pytorch, *-long-*) мапятся на e2e-rnnt.</D-6>
+    <D-7>Worker: job API (POST /jobs/transcribe → job_id, GET /jobs/{id}), один фоновый поток, прогресс; Rust поллит каждые 2 с — нет длинных HTTP-таймаутов. Транскрибация всей дорожки mic.wav и system.wav; спикеры «Вы»/«Собеседник».</D-7>
+    <D-8>Bleed: mic-сегмент удаляется, если перекрывается по времени с system-сегментом и текст похож (token Jaccard ≥ 0.6) — дешёвая эвристика на тексте вместо корреляции PCM.</D-8>
+    <D-9>Lifecycle: PostProcessQueue (mr-core) — свой поток, не держит Mutex оркестратора; любой сбой → status=error + errors[]; при старте встречи в recording/paused/finalizing/transcribing/summarizing автоматически ставятся в очередь (chunks → audio → STT).</D-9>
+    <D-10>UI: кэш конфига в AppState (reload по mtime), tray poll 2 с, список устройств in-process WASAPI (без Python), тяжёлые Tauri-команды async.</D-10>
+    <D-11>Детектор: IAudioSessionManager2 на default capture endpoint → процессы с SessionState::Active (кроме своего pid) → state machine ≥ threshold → overlay; snooze до завершения pid.</D-11>
+    <D-12>Удаляется: capture-helper (Python), portaudio_kit, cpal_handy, handy_recorder, mic_hub, application_loopback, wasapi_capture (legacy), stt_scheduler (live), bleed_gate, overlap/fuzzy merge, torch/transformers/pyannote зависимости.</D-12>
+  </Decisions>
+
+  <DataFlows>
+    <DF-RW-CAPTURE>WASAPI mic thread → f32 mono → Resampler16k → MicQueue; loopback thread → f32 mono → Resampler16k → SysQueue; Pairer (такт mic 1600 сэмплов) → IngestFn(mic_i16, sys_i16) → IngestBridge → DualTrackRecorder → chunks/{mic,system}/NNNNNN.wav</DF-RW-CAPTURE>
+    <DF-RW-POST>Stop → capture.stop (bounded) → flush → PostProcessQueue.enqueue(Finalize+Transcribe) → concat chunks → audio/mic.wav, system.wav, mixed.wav → status transcribing → worker POST /jobs/transcribe → poll GET /jobs/{id} (progress→meeting.json) → transcript/segments.jsonl, merged.json, meeting.md → (llm) summarizing → ready | error</DF-RW-POST>
+    <DF-RW-RECOVER>Startup → scan meetings with status ∈ {recording, paused, finalizing, transcribing, summarizing} → enqueue (Finalize если нет audio/*.wav) → DF-RW-POST</DF-RW-RECOVER>
+    <DF-RW-DETECT>1 Гц: capture sessions Active (pid≠self) → MicActivityDetector(threshold) → Offer{pid, process} → overlay | auto_start; snooze[pid] пока процесс жив</DF-RW-DETECT>
+  </DataFlows>
+
+  <Modules>
+    <M-AUDIO change="rewrite" path="crates/mr-audio/src/">
+      <file>lib.rs — контракт, re-exports, AudioError (CaptureBlocked, DeviceNotFound, Wasapi)</file>
+      <file>wasapi_stream.rs — CaptureStream: open(kind, hint) / read → f32 mono; классификация HRESULT</file>
+      <file>resample.rs — Resampler (sinc, stateful)</file>
+      <file>pairing.rs — FramePairer (mic-clock, zero-fill, drift clamp)</file>
+      <file>live.rs — LiveCapture::start/stop, levels (peak/rms atomics), capture_session_active</file>
+      <file>devices.rs — list_devices (in-process), preflight</file>
+      <file>sessions.rs — active_capture_sessions() для детектора</file>
+      <file>mic_self_test.rs — 3 с запись mic через CaptureStream</file>
+    </M-AUDIO>
+    <M-CORE change="rewrite-pipeline" path="crates/mr-core/src/">
+      <file>post_process.rs — PostProcessQueue, PostJob{Finalize, Transcribe, Summarize}</file>
+      <file>recovery.rs — enqueue_incomplete_on_startup</file>
+      <file>orchestrator.rs — запись (start/pause/resume/stop) без STT-логики</file>
+    </M-CORE>
+    <M-PY-WORKER change="rewrite-stt" path="python-worker/meeting_recorder/">
+      <file>stt_engine.py — onnx-asr GigaAM + Silero VAD, кэш модели с lock</file>
+      <file>jobs.py — JobRunner (1 поток), прогресс</file>
+      <file>transcript.py — build_merged(mic_segs, sys_segs), bleed filter, paragraphs</file>
+      <file>markdown_export.py — frontmatter + секции + якоря #t-HH-MM-SS</file>
+      <file>model_download.py — onnx-asr модели в models_dir/&lt;variant&gt;</file>
+    </M-PY-WORKER>
+    <M-IPC change="extend">jobs_transcribe/job_status клиент, короткие таймауты (10 с) на все вызовы.</M-IPC>
+    <M-API change="adapt">record/stop → queue; transcribe/retranscribe/summarize → queue (202); /health без перечитывания config.</M-API>
+    <M-UI change="perf">AppState config cache; tray poll 2 с; devices in-process; async commands.</M-UI>
+    <M-DETECTOR change="implement">MicActivityDetector на sessions (pid-aware snooze).</M-DETECTOR>
+  </Modules>
+
+  <Steps>
+    <step id="RW-001" module="docs" verify="core-rework-plan.xml + Phase-RW в development-plan/verification/knowledge-graph/grace-index">Планирование и артефакты GRACE.</step>
+    <step id="RW-101" module="M-AUDIO" verify="cargo test -p mr-audio resample">Resampler: 48k/44.1k → 16k; тон 1 кГц сохраняется (амплитуда ±1 дБ), тон 10 кГц подавлен ≥ 40 дБ; блочная обработка = цельная.</step>
+    <step id="RW-102" module="M-AUDIO" verify="cargo test -p mr-audio pairing">FramePairer: mic-такт, zero-fill system, clamp дрейфа, без потерь mic.</step>
+    <step id="RW-103" module="M-AUDIO" verify="cargo build -p mr-audio; examples/capture_probe">CaptureStream (wasapi): mix-format, polling shared, f32/i16/i24/i32 → mono, классификация CaptureBlocked.</step>
+    <step id="RW-104" module="M-AUDIO" verify="cargo test -p mr-audio live_mock">LiveCapture: потоки mic/loopback + pairer + IngestFn, stop ≤ 1 с, reopen loopback при смене default device, уровни.</step>
+    <step id="RW-105" module="M-AUDIO,M-UI,M-SERVICE" verify="cargo check --workspace">devices/preflight/mic_self_test in-process; удалить legacy-модули и capture-helper; адаптировать mr-app/mr-service.</step>
+    <step id="RW-106" module="M-CONFIG" verify="cargo test -p mr-config">Defaults: chunk 30 с, overlap 0; capture_backend и live_transcribe — deprecated (игнор + warn); stt.model_variant default gigaam-v3-e2e-rnnt.</step>
+    <step id="RW-201" module="M-PY-WORKER" verify="pytest tests/test_stt_engine.py">stt_engine: onnx-asr + VAD, load lock, маппинг variant, пустой/тихий файл → [].</step>
+    <step id="RW-202" module="M-PY-WORKER" verify="pytest tests/test_merge_tracks.py tests/test_markdown.py">transcript: merge mic/system по времени, bleed filter, абзацы; markdown с frontmatter и якорями.</step>
+    <step id="RW-203" module="M-PY-WORKER" verify="pytest tests/test_jobs.py">Job API + JobRunner; удалить transcribe_chunk/merge_transcript/bleed_gate; summarize читает merged.json.</step>
+    <step id="RW-204" module="M-PY-WORKER" verify="pytest tests/test_download.py">model_download: onnx-asr файлы в models_dir/&lt;variant&gt; + silero-vad; requirements без torch.</step>
+    <step id="RW-301" module="M-IPC" verify="cargo test -p mr-ipc">WorkerClient: start_transcribe_job, job_status; таймауты 10 с.</step>
+    <step id="RW-302" module="M-CORE" verify="cargo test -p mr-core post_process">PostProcessQueue: finalize → transcribe → summarize; error-статусы; не держит orchestrator lock; удалить stt_scheduler/chunks_done.</step>
+    <step id="RW-303" module="M-CORE,M-RECOVERY" verify="cargo test -p mr-core recovery">Авто-восстановление незавершённых встреч при старте.</step>
+    <step id="RW-304" module="M-API,M-CLI" verify="cargo test -p mr-api">API/CLI через очередь; /health без load_config.</step>
+    <step id="RW-401" module="M-UI" verify="cargo check -p mr-app; лог: BLOCK_LOAD_FILE ≤ 1 на старт+сохранение">Config cache, tray poll 2 с, async-команды, devices in-process.</step>
+    <step id="RW-501" module="M-AUDIO,M-DETECTOR,M-UI" verify="cargo test -p mr-detector; examples/sessions_probe">Детектор на audio sessions + pid snooze.</step>
+    <step id="RW-601" module="scripts,docs" verify="scripts/package-portable.ps1; README">Packaging без capture-helper; tech_task/README/technology sync; заметка про KES.</step>
+    <step id="RW-701" module="all" verify="Gate-Phase-RW">E2E на синтетике: wav → CLI transcribe → meeting.md с русским текстом; cargo test --workspace; pytest.</step>
+  </Steps>
+
+  <Verification>
+    <V-RW-CAPTURE>Unit: resample, pairing. Probe: examples/capture_probe печатает BLOCK_CAPTURE_OPEN_OK|BLOCK_CAPTURE_BLOCKED. Live-проверка на железе возможна только после доверия exe в KES (A-3).</V-RW-CAPTURE>
+    <V-RW-POST>Unit: очередь с mock worker (успех → ready, сбой worker → error + errors[], повторный enqueue идемпотентен). Лог: BLOCK_POST_ENQUEUE, BLOCK_POST_FINALIZE_OK, BLOCK_POST_TRANSCRIBE_OK|BLOCK_POST_FAIL.</V-RW-POST>
+    <V-RW-STT>pytest с fake engine; интеграционный (skip если нет модели): синтетическая русская речь → ≥ 80% слов эталона.</V-RW-STT>
+    <V-RW-UI>В логе за 10 мин простоя: BLOCK_LOAD_FILE ≤ 2, нет BLOCK_LIST_DEVICES через Python.</V-RW-UI>
+    <Gate-Phase-RW>cargo test --workspace зелёный; pytest зелёный; E2E синтетика → meeting.md с секцией «Транскрипт», status=ready; forbidden markers: BLOCK_STT_CHUNK_FAIL, BLOCK_PORTAUDIO_*.</Gate-Phase-RW>
+  </Verification>
+
+  <Risks>
+    <R-1 stop="true">KES блокирует захват для meeting-recorder.exe → запись невозможна до добавления в доверенные. Митигация: CaptureBlocked + понятное сообщение; задокументировать.</R-1>
+    <R-2>onnxruntime на Python 3.14 — проверено (1.31.0). Модель ~890 МБ на вариант.</R-2>
+    <R-3>STT ~4× realtime на непрерывной речи (VAD отбрасывает тишину) → 1 ч встречи ≈ 10–20 мин; прогресс в meeting.json.</R-3>
+    <R-4>Bleed при колонках: эвристика D-8 не ловит частичные совпадения; рекомендовать гарнитуру.</R-4>
+  </Risks>
+</CoreReworkPlan>

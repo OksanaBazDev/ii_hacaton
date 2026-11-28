@@ -1,0 +1,10 @@
+# Контекст — python-worker/. В образ идёт только код воркера (models/ и data/ — на томе /data).
+.venv
+.venv/**
+__pycache__
+**/__pycache__
+.pytest_cache
+tests
+*.pyc
+models
+data

@@ -1,0 +1,142 @@
+openapi: 3.0.3
+info:
+  title: Meeting Recorder Python Worker
+  version: 0.2.0
+  description: |
+    Loopback-only HTTP worker (127.0.0.1:17341). STT: GigaAM-v3 ONNX (int8, onnx-asr) + Silero VAD.
+    Долгие операции — фоновые задачи (/jobs/*): Rust ставит задачу и опрашивает статус раз в 2 с.
+    Phase-RW: удалены /transcribe_chunk, /merge_transcript, синхронный /summarize, /retranscribe_meeting.
+servers:
+  - url: http://127.0.0.1:17341
+paths:
+  /health:
+    get:
+      operationId: workerHealth
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  version: { type: string, example: 0.2.0 }
+                  model_variant: { type: string, example: gigaam-v3-e2e-rnnt }
+                  model_loaded: { type: boolean, description: файлы модели и VAD скачаны }
+                  model_in_memory: { type: boolean }
+  /models/status:
+    get:
+      operationId: modelsStatus
+      parameters:
+        - { name: models_dir, in: query, schema: { type: string } }
+      responses:
+        "200": { description: "{ variants: [{variant,label,ready,installed_bytes,downloading,phase,percent,...}] }" }
+  /download_model:
+    post:
+      operationId: downloadModel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [variant]
+              properties:
+                variant: { type: string, enum: [gigaam-v3-e2e-rnnt, gigaam-v3-e2e-ctc] }
+                models_dir: { type: string }
+      responses:
+        "202": { description: "{ variant, status: started|already_running|ready, ready, message }" }
+    delete:
+      operationId: deleteModel
+      parameters:
+        - { name: variant, in: query, required: true, schema: { type: string } }
+        - { name: models_dir, in: query, schema: { type: string } }
+      responses:
+        "200": { description: deleted }
+  /download_model/progress:
+    get:
+      operationId: downloadProgress
+      parameters:
+        - { name: variant, in: query, required: true, schema: { type: string } }
+        - { name: models_dir, in: query, schema: { type: string } }
+      responses:
+        "200": { description: "{ variant, percent, message, phase, error?, ready }" }
+  /download_model/cancel:
+    post:
+      operationId: cancelDownload
+      parameters:
+        - { name: variant, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "{ variant, cancelled }" }
+  /jobs/transcribe:
+    post:
+      operationId: jobTranscribe
+      description: |
+        Транскрибирует audio/mic.wav («Вы») и audio/system.wav («Собеседник») папки встречи.
+        Перезаписывает transcript/segments.jsonl, transcript/merged.json и meeting.md (summary сохраняется).
+        Повторный вызов для той же папки, пока задача в очереди/выполняется, возвращает ту же задачу.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [meeting_dir]
+              properties:
+                meeting_dir: { type: string, description: абсолютный путь к папке встречи }
+                variant: { type: string }
+                final_status: { type: string, description: "status в frontmatter meeting.md (по умолчанию ready)" }
+      responses:
+        "202": { description: Job, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
+        "400": { description: meeting_dir not found }
+  /jobs/summarize:
+    post:
+      operationId: jobSummarize
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [meeting_dir]
+              properties:
+                meeting_dir: { type: string }
+                template: { type: string }
+                llm_overrides: { type: object }
+      responses:
+        "202": { description: Job, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
+  /jobs/{job_id}:
+    get:
+      operationId: jobStatus
+      parameters:
+        - { name: job_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Job, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
+        "404": { description: неизвестная задача (воркер перезапущен — поставить заново) }
+  /llm/test:
+    post:
+      operationId: llmTest
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                llm_overrides: { type: object }
+      responses:
+        "200": { description: "{ status: ok, sample }" }
+        "400": { description: "{ detail } — ошибка конфигурации или соединения" }
+components:
+  schemas:
+    Job:
+      type: object
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [transcribe, summarize] }
+        meeting_dir: { type: string }
+        state: { type: string, enum: [queued, running, done, error] }
+        progress: { type: integer, minimum: 0, maximum: 100 }
+        message: { type: string }
+        error: { type: string, nullable: true }
+        result: { type: object, nullable: true }

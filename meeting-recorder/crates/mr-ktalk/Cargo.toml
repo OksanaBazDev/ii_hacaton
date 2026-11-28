@@ -1,0 +1,22 @@
+[package]
+name = "mr-ktalk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+axum = { workspace = true, features = ["ws"] }
+tokio.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+reqwest = { workspace = true, features = ["json", "blocking"] }
+mr-recorder.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[dev-dependencies]
+tempfile = "3"

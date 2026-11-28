@@ -1,0 +1,1043 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<DevelopmentPlan VERSION="1.1.0" grace-index="docs/grace-index.xml">
+  <ArchitectureNotes>
+    <objective>Portable offline-first meeting recorder: Rust для I/O и UI, Python для GigaAM/LLM.</objective>
+    <non-goal>Облачный ASR, SQL, календарь, встроенный viewer, whitelist детектора.</non-goal>
+    <risk-1>Нестабильность WASAPI loopback на части девайсов.</risk-1>
+    <risk-2>Размер portable bundle с Python + ONNX weights.</risk-2>
+    <criteria>Производительность захвата; offline STT; простота portable deploy; минимум Python deps.</criteria>
+    <alternatives-considered>Pure Python desktop; Pure Rust STT port; Electron UI.</alternatives-considered>
+    <selected-concept>Rust+Python hybrid с HTTP worker IPC и Tauri tray — баланс perf и GigaAM ecosystem.</selected-concept>
+    <decomposition-policy>
+      Уровень модулей (M-*) — границы контрактов и графа. Уровень шагов (step-*) — атомарные задачи для одного агента за одну сессию.
+      Один step: одна проверяемая цель, одна команда verify, 1–4 часа, не смешивать UI+backend+ML.
+      Критерий «достаточно мелко»: после step можно сделать commit и V-M-* / scenario зелёный без соседних модулей.
+      Старые крупные шаги (весь M-UI) заменены цепочкой step-* ниже.
+    </decomposition-policy>
+  </ArchitectureNotes>
+
+  <Modules>
+    <M-CONFIG NAME="Config" TYPE="UTILITY" LAYER="0" ORDER="1" STATUS="planned">
+      <contract>
+        <purpose>Единый источник config.yaml для всех бинарников.</purpose>
+        <inputs>
+          <param name="home_dir" type="Path" />
+        </inputs>
+        <outputs>
+          <param name="AppConfig" type="struct" />
+        </outputs>
+        <errors>
+          <error code="CONFIG_NOT_FOUND" />
+          <error code="CONFIG_INVALID" />
+        </errors>
+      </contract>
+      <depends>нет</depends>
+      <target>
+        <source>crates/mr-config/src/lib.rs</source>
+        <tests>crates/mr-config/tests/config_test.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[Config]</log-prefix>
+        <branch-markers>BLOCK_LOAD_FILE, BLOCK_USE_DEFAULTS, BLOCK_VALIDATE_FAIL</branch-markers>
+      </observability>
+      <verification-ref>V-M-CONFIG</verification-ref>
+    </M-CONFIG>
+
+    <M-STORAGE NAME="MeetingStorage" TYPE="DATA_LAYER" LAYER="0" ORDER="2" STATUS="planned">
+      <contract>
+        <purpose>CRUD meeting folders, meeting.json, _index.json.</purpose>
+        <inputs>
+          <param name="meetings_dir" type="Path" />
+          <param name="title" type="Option&lt;String&gt;" />
+        </inputs>
+        <outputs>
+          <param name="meeting_id" type="Uuid" />
+          <param name="folder_path" type="Path" />
+        </outputs>
+        <errors>
+          <error code="STORAGE_IO_ERROR" />
+          <error code="MEETING_NOT_FOUND" />
+        </errors>
+      </contract>
+      <depends>M-CONFIG</depends>
+      <target>
+        <source>crates/mr-storage/src/lib.rs</source>
+        <tests>crates/mr-storage/tests/storage_test.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[Storage]</log-prefix>
+        <branch-markers>BLOCK_CREATE_MEETING, BLOCK_UPDATE_STATUS, BLOCK_REBUILD_INDEX</branch-markers>
+      </observability>
+      <verification-ref>V-M-STORAGE</verification-ref>
+    </M-STORAGE>
+
+    <M-AUDIO NAME="AudioCapture" TYPE="CORE_LOGIC" LAYER="1" ORDER="1" STATUS="planned">
+      <contract>
+        <purpose>PCM 16kHz mono с mic и loopback.</purpose>
+        <inputs>
+          <param name="device_ids" type="DeviceIds" />
+        </inputs>
+        <outputs>
+          <param name="pcm_frames" type="Stream" />
+        </outputs>
+        <errors>
+          <error code="DEVICE_OPEN_FAILED" />
+          <error code="CAPTURE_ERROR" />
+        </errors>
+      </contract>
+      <depends>M-CONFIG</depends>
+      <target>
+        <source>crates/mr-audio/src/lib.rs</source>
+        <tests>crates/mr-audio/tests/audio_mock_test.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[Audio]</log-prefix>
+        <branch-markers>BLOCK_OPEN_MIC, BLOCK_OPEN_LOOPBACK, BLOCK_READ_FRAME, BLOCK_DEVICE_FAIL</branch-markers>
+      </observability>
+      <verification-ref>V-M-AUDIO</verification-ref>
+    </M-AUDIO>
+
+    <M-RECORDER NAME="Recorder" TYPE="CORE_LOGIC" LAYER="1" ORDER="2" STATUS="planned">
+      <contract>
+        <purpose>Chunk rotation, pause, finalize wav.</purpose>
+        <inputs>
+          <param name="meeting_id" type="Uuid" />
+          <param name="audio_stream" type="Stream" />
+        </inputs>
+        <outputs>
+          <param name="chunk_paths" type="Vec&lt;Path&gt;" />
+        </outputs>
+        <errors>
+          <error code="RECORDER_NOT_ACTIVE" />
+          <error code="DISK_FULL" />
+        </errors>
+      </contract>
+      <depends>M-AUDIO, M-STORAGE, M-CONFIG</depends>
+      <target>
+        <source>crates/mr-recorder/src/lib.rs</source>
+        <tests>crates/mr-recorder/tests/recorder_test.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[Recorder]</log-prefix>
+        <branch-markers>BLOCK_START, BLOCK_PAUSE, BLOCK_RESUME, BLOCK_CHUNK_WRITE, BLOCK_FINALIZE, BLOCK_FAIL</branch-markers>
+      </observability>
+      <verification-ref>V-M-RECORDER</verification-ref>
+    </M-RECORDER>
+
+    <M-DETECTOR NAME="MeetingDetector" TYPE="CORE_LOGIC" LAYER="1" ORDER="3" STATUS="planned">
+      <contract>
+        <purpose>События «звонок detected» / snooze / process ended.</purpose>
+        <inputs>
+          <param name="config.detection" type="DetectionConfig" />
+        </inputs>
+        <outputs>
+          <param name="DetectionEvent" type="enum" />
+        </outputs>
+        <errors>
+          <error code="DETECTOR_DISABLED" />
+        </errors>
+      </contract>
+      <depends>M-CONFIG</depends>
+      <target>
+        <source>crates/mr-detector/src/lib.rs</source>
+        <tests>crates/mr-detector/tests/detector_test.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[Detector]</log-prefix>
+        <branch-markers>BLOCK_MIC_THRESHOLD_MET, BLOCK_SNOOZE, BLOCK_PROMPT, BLOCK_AUTO_START_SCHEDULED</branch-markers>
+      </observability>
+      <verification-ref>V-M-DETECTOR</verification-ref>
+    </M-DETECTOR>
+
+    <M-IPC NAME="WorkerIPC" TYPE="INTEGRATION" LAYER="1" ORDER="4" STATUS="planned">
+      <contract>
+        <purpose>Lifecycle Python worker + typed HTTP client.</purpose>
+        <inputs>
+          <param name="WorkerRequest" type="json" />
+        </inputs>
+        <outputs>
+          <param name="WorkerResponse" type="json" />
+        </outputs>
+        <errors>
+          <error code="WORKER_DOWN" />
+          <error code="WORKER_TIMEOUT" />
+        </errors>
+      </contract>
+      <depends>M-CONFIG</depends>
+      <target>
+        <source>crates/mr-ipc/src/lib.rs</source>
+        <tests>crates/mr-ipc/tests/ipc_stub_test.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[IPC]</log-prefix>
+        <branch-markers>BLOCK_SPAWN_WORKER, BLOCK_HEALTH_OK, BLOCK_HEALTH_FAIL, BLOCK_REQUEST</branch-markers>
+      </observability>
+      <verification-ref>V-M-IPC</verification-ref>
+    </M-IPC>
+
+    <M-PY-WORKER NAME="PythonWorker" TYPE="INTEGRATION" LAYER="1" ORDER="5" STATUS="planned">
+      <contract>
+        <purpose>HTTP API worker: STT, merge, summarize, download.</purpose>
+        <inputs>см. docs/openapi-worker.yaml</inputs>
+        <outputs>JSON segments, merged.json, md patches</outputs>
+        <errors>
+          <error code="MODEL_NOT_LOADED" />
+          <error code="STT_FAILED" />
+          <error code="LLM_FAILED" />
+        </errors>
+      </contract>
+      <depends>M-CONFIG</depends>
+      <target>
+        <source>python-worker/meeting_recorder/</source>
+        <tests>python-worker/tests/</tests>
+      </target>
+      <observability>
+        <log-prefix>[PyWorker]</log-prefix>
+        <branch-markers>BLOCK_TRANSCRIBE_CHUNK, BLOCK_MERGE, BLOCK_SUMMARIZE, BLOCK_DOWNLOAD</branch-markers>
+      </observability>
+      <verification-ref>V-M-PY-WORKER</verification-ref>
+    </M-PY-WORKER>
+
+    <M-CORE NAME="CoreOrchestrator" TYPE="CORE_LOGIC" LAYER="2" ORDER="1" STATUS="planned">
+      <contract>
+        <purpose>Связывает recorder, storage, ipc, detector events.</purpose>
+        <inputs>Commands: Start, Stop, Pause, Resume, Retranscribe, Summarize</inputs>
+        <outputs>Meeting state transitions</outputs>
+        <errors>
+          <error code="ALREADY_RECORDING" />
+          <error code="NOT_RECORDING" />
+        </errors>
+      </contract>
+      <depends>M-CONFIG, M-STORAGE, M-RECORDER, M-IPC, M-DETECTOR, M-RECOVERY</depends>
+      <target>
+        <source>crates/mr-core/src/lib.rs</source>
+        <tests>crates/mr-core/tests/state_machine_test.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[Core]</log-prefix>
+        <branch-markers>BLOCK_STATE_TRANSITION, BLOCK_REJECT_CONFLICT, BLOCK_PIPELINE_START</branch-markers>
+      </observability>
+      <verification-ref>V-M-CORE</verification-ref>
+    </M-CORE>
+
+    <M-API NAME="LocalAPI" TYPE="ENTRY_POINT" LAYER="3" ORDER="1" STATUS="planned">
+      <contract>
+        <purpose>openapi.yaml endpoints.</purpose>
+        <depends>M-CORE, M-CONFIG, M-STORAGE</depends>
+      </contract>
+      <target>
+        <source>crates/mr-api/src/lib.rs</source>
+        <tests>crates/mr-api/tests/api_test.rs</tests>
+      </target>
+      <verification-ref>V-M-API</verification-ref>
+    </M-API>
+
+    <M-CLI NAME="CLI" TYPE="ENTRY_POINT" LAYER="3" ORDER="2" STATUS="planned">
+      <contract>
+        <purpose>CLI commands tech_task.md §14.</purpose>
+        <depends>M-CORE, M-CONFIG</depends>
+      </contract>
+      <target>
+        <source>crates/mr-cli/src/main.rs</source>
+        <tests>crates/mr-cli/tests/cli_test.rs</tests>
+      </target>
+      <verification-ref>V-M-CLI</verification-ref>
+    </M-CLI>
+
+    <M-UI NAME="DesktopUI" TYPE="UI_COMPONENT" LAYER="3" ORDER="3" STATUS="planned">
+      <contract>
+        <purpose>Tray, overlay, settings RU.</purpose>
+        <depends>M-CORE, M-CONFIG, M-DETECTOR</depends>
+      </contract>
+      <target>
+        <source>crates/mr-app/</source>
+        <tests>tests/e2e/tray.spec.ts</tests>
+      </target>
+      <verification-ref>V-M-UI</verification-ref>
+    </M-UI>
+
+    <M-SERVICE NAME="BackgroundService" TYPE="ENTRY_POINT" LAYER="3" ORDER="4" STATUS="planned">
+      <contract>
+        <purpose>mr-service без Tauri.</purpose>
+        <depends>M-CORE, M-API, M-DETECTOR</depends>
+      </contract>
+      <target>
+        <source>crates/mr-service/src/main.rs</source>
+        <tests>crates/mr-service/tests/smoke_test.rs</tests>
+      </target>
+      <verification-ref>V-M-SERVICE</verification-ref>
+    </M-SERVICE>
+
+    <M-RECOVERY NAME="Recovery" TYPE="UTILITY" LAYER="2" ORDER="2" STATUS="planned">
+      <contract>
+        <purpose>Сканирование и восстановление прерванных встреч.</purpose>
+        <depends>M-STORAGE, M-RECORDER</depends>
+      </contract>
+      <target>
+        <source>crates/mr-core/src/recovery.rs</source>
+        <tests>crates/mr-core/tests/recovery_test.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[Recovery]</log-prefix>
+        <branch-markers>BLOCK_SCAN, BLOCK_OFFER_RECOVERY, BLOCK_RECOVER_OK, BLOCK_RECOVER_FAIL</branch-markers>
+      </observability>
+      <verification-ref>V-M-RECOVERY</verification-ref>
+    </M-RECOVERY>
+
+    <M-MARKDOWN NAME="MarkdownExport" TYPE="UTILITY" LAYER="1" ORDER="6" STATUS="planned">
+      <contract>
+        <purpose>meeting.md frontmatter и секции.</purpose>
+        <depends>M-PY-WORKER</depends>
+      </contract>
+      <target>
+        <source>python-worker/meeting_recorder/markdown_export.py</source>
+        <tests>python-worker/tests/test_markdown.py</tests>
+      </target>
+      <verification-ref>V-M-MARKDOWN</verification-ref>
+    </M-MARKDOWN>
+  </Modules>
+
+  <DataFlow>
+    <DF-RECORD NAME="RecordMeeting" TRIGGER="UC-001, UC-002, API, CLI">
+      <step-1 plan-steps="P1-105,P2-210">M-CORE создаёт встречу через M-STORAGE</step-1>
+      <step-2 plan-steps="P2-205,P2-206,P2-207">M-RECORDER пишет chunks из M-AUDIO</step-2>
+      <step-3 plan-steps="P2-208">Stop → finalize audio/*.wav</step-3>
+      <evidence>[Recorder][finalize][BLOCK_FINALIZE]; meeting.json status finalizing→transcribing</evidence>
+    </DF-RECORD>
+
+    <DF-TRANSCRIBE NAME="TranscribePipeline" TRIGGER="Stop или retranscribe">
+      <step-1 plan-steps="P1-108,P3-301">M-IPC ensure worker</step-1>
+      <step-2 plan-steps="P3-301,P3-306,P3-307">M-PY-WORKER transcribe_chunk per file</step-2>
+      <step-3 plan-steps="P3-303,P3-304,P3-307">merge_transcript → meeting.md Transcript section</step-3>
+      <evidence>[PyWorker][mergeTranscript][BLOCK_MERGE]; status ready|summarizing</evidence>
+    </DF-TRANSCRIBE>
+
+    <DF-SUMMARIZE NAME="SummarizePipeline" TRIGGER="llm.enabled + auto или manual">
+      <step-1 plan-steps="P5-501,P5-502,P5-503">M-PY-WORKER summarize с template YAML</step-1>
+      <step-2 plan-steps="P5-503,P3-304">M-MARKDOWN patch meeting.md sections</step-2>
+      <evidence>[PyWorker][summarize][BLOCK_SUMMARIZE]; md contains ## Краткое содержание</evidence>
+    </DF-SUMMARIZE>
+
+    <DF-DETECT NAME="DetectCall" TRIGGER="poll timer">
+      <step-1 plan-steps="P4-407,P4-408">M-DETECTOR mic ≥ 5s</step-1>
+      <step-2 plan-steps="P4-409,P4-412,P4-413">M-UI overlay или auto-start через M-CORE</step-2>
+      <evidence>[Detector][poll][BLOCK_MIC_THRESHOLD_MET] OR BLOCK_SNOOZE</evidence>
+    </DF-DETECT>
+
+    <DF-CONFIG NAME="LoadConfig" TRIGGER="app start">
+      <step-1 plan-steps="P1-102">M-CONFIG load config.yaml</step-1>
+      <step-2 plan-steps="P1-103">MEETING_RECORDER_HOME override</step-2>
+      <evidence>[Config][loadConfig][BLOCK_LOAD_FILE]</evidence>
+    </DF-CONFIG>
+
+    <DF-RECOVERY NAME="RecoverCrash" TRIGGER="app start">
+      <step-1 plan-steps="P4-418">M-RECOVERY scan incomplete</step-1>
+      <step-2 plan-steps="P4-418,P2-208">User confirm → finalize chunks</step-2>
+      <evidence>[Recovery][scanIncomplete][BLOCK_OFFER_RECOVERY]</evidence>
+    </DF-RECOVERY>
+
+    <DF-MODEL-DOWNLOAD NAME="ModelDownload" TRIGGER="UC-009, first run, settings">
+      <step-1 plan-steps="P3-305">download_model → models_dir</step-1>
+      <step-2 plan-steps="P3-306">optional GigaAM integration on fixture</step-2>
+      <evidence>[PyWorker][downloadModel][BLOCK_DOWNLOAD]</evidence>
+    </DF-MODEL-DOWNLOAD>
+
+    <DF-API NAME="LocalAPI" TRIGGER="UC-006">
+      <step-1 plan-steps="P4-401,P4-402,P4-403">axum routes → M-CORE</step-1>
+      <evidence>VF-004 via P4-402</evidence>
+    </DF-API>
+
+    <DF-SERVICE NAME="HeadlessService" TRIGGER="UC-007">
+      <step-1 plan-steps="P4-417">mr-service without Tauri</step-1>
+      <evidence>M-SERVICE smoke</evidence>
+    </DF-SERVICE>
+  </DataFlow>
+
+  <ImplementationOrder>
+    <!-- Phase-0: scaffold — без бизнес-логики -->
+    <Phase-0 name="Scaffold" status="done">
+      <goal>Репозиторий собирается; пустые crates; общий tracing.</goal>
+      <step-001 id="P0-001" module="M-CONFIG" status="done" verification="gate-build"
+        write-scope="Cargo.toml, crates/*/Cargo.toml, crates/mr-*/src/lib.rs"
+        done-when="cargo build --workspace успешен"
+        verify="cargo build --workspace">
+        Cargo workspace: mr-config, mr-storage, mr-audio, mr-recorder, mr-detector, mr-ipc, mr-core, mr-api, mr-cli, mr-app, mr-service
+      </step-001>
+      <step-002 id="P0-002" module="M-CONFIG" status="done" verification="gate-build"
+        done-when="tracing subscriber пишет JSON в temp dir"
+        verify="cargo test -p mr-config -- logging_smoke">
+        Общий init_logging(home_dir) в mr-config или mr-core
+      </step-002>
+      <step-003 id="P0-003" module="M-IPC" status="done" verification="gate-build"
+        done-when="python-worker запускается, GET /health 200"
+        verify="cd python-worker &amp;&amp; pytest tests/test_health.py">
+        Python: FastAPI app skeleton + /health (без GigaAM)
+      </step-003>
+    </Phase-0>
+
+    <Phase-1 name="Foundation" status="done">
+      <goal>Config + storage + IPC client к stub worker.</goal>
+      <step-101 id="P1-101" module="M-CONFIG" status="done" verification="V-M-CONFIG"
+        done-when="AppConfig serde types покрывают config.yaml.example"
+        verify="cargo test -p mr-config -- config_types">
+        Типы AppConfig, DetectionConfig, AudioConfig (deserialize only)
+      </step-101>
+      <step-102 id="P1-102" module="M-CONFIG" status="done" verification="V-M-CONFIG"
+        done-when="load из файла; BLOCK_LOAD_FILE / BLOCK_VALIDATE_FAIL"
+        verify="cargo test -p mr-config">
+        load_config(path) + валидация port, paths
+      </step-102>
+      <step-103 id="P1-103" module="M-CONFIG" status="done" verification="V-M-CONFIG"
+        done-when="save_config; MEETING_RECORDER_HOME override"
+        verify="cargo test -p mr-config -- home_override">
+        resolve_home(), save partial
+      </step-103>
+      <step-104 id="P1-104" module="M-STORAGE" status="done" verification="V-M-STORAGE"
+        done-when="MeetingRecord JSON roundtrip"
+        verify="cargo test -p mr-storage -- meeting_json">
+        Типы meeting.json schema_version=1
+      </step-104>
+      <step-105 id="P1-105" module="M-STORAGE" status="done" verification="V-M-STORAGE"
+        done-when="папка YYYY-MM-DD_HH-mm-ss_xxxxxx создана"
+        verify="cargo test -p mr-storage -- create_meeting">
+        create_meeting(title) → id, folder, paths chunks/audio/transcript
+      </step-105>
+      <step-106 id="P1-106" module="M-STORAGE" status="done" verification="V-M-STORAGE"
+        done-when="status transitions пишутся в meeting.json"
+        verify="cargo test -p mr-storage -- update_status">
+        update_status(id, Recording|Paused|…)
+      </step-106>
+      <step-107 id="P1-107" module="M-STORAGE" status="done" verification="V-M-STORAGE"
+        done-when="_index.json обновляется при create/status"
+        verify="cargo test -p mr-storage -- index">
+        append_index, rebuild_index scan
+      </step-107>
+      <step-108 id="P1-108" module="M-IPC" status="done" verification="V-M-IPC"
+        done-when="spawn worker + health 200; BLOCK_HEALTH_OK/FAIL"
+        verify="cargo test -p mr-ipc">
+        ensure_worker(), reqwest client :17341
+      </step-108>
+    </Phase-1>
+
+    <Phase-2 name="AudioAndRecord" status="done">
+      <goal>Захват PCM, chunks, finalize; core record/stop без STT.</goal>
+      <step-201 id="P2-201" module="M-AUDIO" status="done" verification="V-M-AUDIO"
+        done-when="список mic/loopback устройств"
+        verify="cargo test -p mr-audio -- list_devices">
+        list_devices() для UI/API
+      </step-201>
+      <step-202 id="P2-202" module="M-AUDIO" status="done" verification="V-M-AUDIO"
+        done-when="mock: 16kHz mono frames из mic"
+        verify="cargo test -p mr-audio">
+        open_mic(), read_frames(), BLOCK_OPEN_MIC / BLOCK_DEVICE_FAIL
+      </step-202>
+      <step-203 id="P2-203" module="M-AUDIO" status="done" verification="V-M-AUDIO"
+        done-when="mock: loopback stream"
+        verify="cargo test -p mr-audio -- loopback">
+        open_loopback(), BLOCK_OPEN_LOOPBACK
+      </step-203>
+      <step-204 id="P2-204" module="M-RECORDER" status="done" verification="V-M-RECORDER"
+        done-when="один wav chunk записан"
+        verify="cargo test -p mr-recorder -- write_single">
+        write_pcm_to_wav(path, samples)
+      </step-204>
+      <step-205 id="P2-205" module="M-RECORDER" status="done" verification="V-M-RECORDER"
+        done-when="ротация NNNNNN.wav по chunk_duration_sec"
+        verify="cargo test -p mr-recorder -- rotation">
+        BLOCK_CHUNK_WRITE, last_chunk_index в storage
+      </step-205>
+      <step-206 id="P2-206" module="M-RECORDER" status="done" verification="V-M-RECORDER"
+        done-when="mic + system параллельно в chunks/mic и chunks/system"
+        verify="cargo test -p mr-recorder -- dual_track">
+        dual track writer
+      </step-206>
+      <step-207 id="P2-207" module="M-RECORDER" status="done" verification="V-M-RECORDER"
+        done-when="pause: нет новых chunk; resume продолжает"
+        verify="cargo test -p mr-recorder -- pause_resume">
+        BLOCK_PAUSE, BLOCK_RESUME; VF-003
+      </step-207>
+      <step-208 id="P2-208" module="M-RECORDER" status="done" verification="V-M-RECORDER"
+        done-when="audio/mic.wav и audio/system.wav после finalize"
+        verify="cargo test -p mr-recorder -- finalize">
+        concat chunks → audio/*.wav, BLOCK_FINALIZE
+      </step-208>
+      <step-209 id="P2-209" module="M-CORE" status="done" verification="V-M-CORE"
+        done-when="unit: все переходы state machine"
+        verify="cargo test -p mr-core -- state_machine">
+        MeetingState transitions (diagram tech_task.md App A)
+      </step-209>
+      <step-210 id="P2-210" module="M-CORE" status="done" verification="V-M-CORE"
+        done-when="start → recording; stop → finalizing"
+        verify="cargo test -p mr-core -- record_stop">
+        start_record/stop_record без IPC
+      </step-210>
+      <step-211 id="P2-211" module="M-CORE" status="done" verification="V-M-CORE"
+        done-when="409 при double start"
+        verify="cargo test -p mr-core -- conflict">
+        BLOCK_REJECT_CONFLICT; VF-004 prep
+      </step-211>
+    </Phase-2>
+
+    <Phase-3 name="STTWorker" status="done">
+      <goal>Transcript на диск; pipeline stop→transcribe→ready.</goal>
+      <step-301 id="P3-301" module="M-PY-WORKER" status="done" verification="V-M-PY-WORKER"
+        done-when="transcribe_chunk возвращает mock segment"
+        verify="pytest python-worker/tests/test_transcribe_mock.py">
+        POST /transcribe_chunk stub
+      </step-301>
+      <step-302 id="P3-302" module="M-PY-WORKER" status="done" verification="V-M-PY-WORKER"
+        done-when="segments.jsonl append"
+        verify="pytest python-worker/tests/test_segments.py">
+        segment schema start_sec, text, speaker?
+      </step-302>
+      <step-303 id="P3-303" module="M-PY-WORKER" status="done" verification="V-M-PY-WORKER"
+        done-when="merged.json из fixtures"
+        verify="pytest python-worker/tests/test_merge.py">
+        merge_transcript, BLOCK_MERGE
+      </step-303>
+      <step-304 id="P3-304" module="M-MARKDOWN" status="done" verification="V-M-MARKDOWN"
+        done-when="## Транскрипт с ### HH:MM:SS"
+        verify="pytest python-worker/tests/test_markdown.py">
+        render_transcript_section(merged)
+      </step-304>
+      <step-305 id="P3-305" module="M-PY-WORKER" status="done" verification="V-M-PY-WORKER"
+        done-when="download_model пишет в models_dir (smoke)"
+        verify="pytest python-worker/tests/test_download.py -m 'not slow'">
+        download_model variant enum; progress callback
+      </step-305>
+      <step-306 id="P3-306" module="M-PY-WORKER" status="done" verification="V-M-PY-WORKER"
+        done-when="реальный GigaAM onnx на fixture wav (local/manual gate)"
+        verify="pytest python-worker/tests/test_gigaam_integration.py -m integration">
+        load gigaam-v3-onnx; transcribe 5s fixture — optional CI nightly
+      </step-306>
+      <step-307 id="P3-307" module="M-CORE" status="done" verification="VF-001"
+        done-when="stop → ipc → all chunks → merge → meeting.md transcript"
+        verify="cargo test -p mr-core -- pipeline_transcribe">
+        pipeline после stop; status transcribing→ready
+      </step-307>
+      <step-308 id="P3-308" module="M-CORE" status="done" verification="V-M-CORE"
+        done-when="POST retranscribe path в core"
+        verify="cargo test -p mr-core -- retranscribe">
+        retranscribe_meeting без auto
+      </step-308>
+    </Phase-3>
+
+    <Phase-4 name="ControlSurfaces" status="done">
+      <goal>API, CLI, detector, UI по частям, service, recovery.</goal>
+      <step-401 id="P4-401" module="M-API" status="done" verification="V-M-API"
+        done-when="GET /health, GET /config"
+        verify="cargo test -p mr-api -- health_config">
+        axum router scaffold
+      </step-401>
+      <step-402 id="P4-402" module="M-API" status="done" verification="V-M-API"
+        done-when="POST /record/start|pause|resume|stop"
+        verify="cargo test -p mr-api">
+        record endpoints → M-CORE
+      </step-402>
+      <step-403 id="P4-403" module="M-API" status="done" verification="V-M-API"
+        done-when="GET /meetings, GET /meetings/{id}, transcribe/summarize/retranscribe"
+        verify="cargo test -p mr-api -- meetings">
+        meetings + meeting actions
+      </step-403>
+      <step-404 id="P4-404" module="M-API" status="done" verification="V-M-API"
+        done-when="PUT /config; api_key masked"
+        verify="npx playwright test tests/e2e/api.spec.ts">
+        E2E API smoke
+      </step-404>
+      <step-405 id="P4-405" module="M-CLI" status="done" verification="V-M-CLI"
+        done-when="health, record start/stop"
+        verify="cargo test -p mr-cli">
+        clap: record subcommands
+      </step-405>
+      <step-406 id="P4-406" module="M-CLI" status="done" verification="V-M-CLI"
+        done-when="meetings list/show, config, detect test"
+        verify="cargo test -p mr-cli -- full">
+        остальные команды tech_task §14
+      </step-406>
+      <step-407 id="P4-407" module="M-DETECTOR" status="done" verification="V-M-DETECTOR"
+        done-when="mic session poll mock ≥5s → event"
+        verify="cargo test -p mr-detector">
+        BLOCK_MIC_THRESHOLD_MET
+      </step-407>
+      <step-408 id="P4-408" module="M-DETECTOR" status="done" verification="V-M-DETECTOR"
+        done-when="snooze до process end; optional RMS system"
+        verify="cargo test -p mr-detector -- snooze">
+        BLOCK_SNOOZE, system_audio_check
+      </step-408>
+      <step-409 id="P4-409" module="M-DETECTOR" status="done" verification="VF-002"
+        done-when="auto_start scheduler 5s"
+        verify="cargo test -p mr-detector -- auto_start">
+        BLOCK_AUTO_START_SCHEDULED
+      </step-409>
+      <step-410 id="P4-410" module="M-UI" status="done" verification="V-M-UI"
+        done-when="Tauri tray icon + меню RU (заглушки)"
+        verify="cargo build -p mr-app">
+        tray only: Начать/Стоп/Выход
+      </step-410>
+      <step-411 id="P4-411" module="M-UI" status="done" verification="V-M-UI"
+        done-when="меню: пауза, папка, выход; вызов core"
+        verify="tests/e2e/tray.spec.ts">
+        tray → core commands
+      </step-411>
+      <step-412 id="P4-412" module="M-UI" status="done" verification="V-M-UI"
+        done-when="overlay Начать/Не сейчас"
+        verify="tests/e2e/overlay.spec.ts">
+        overlay + detector events
+      </step-412>
+      <step-413 id="P4-413" module="M-UI" status="done" verification="V-M-UI"
+        done-when="«Предложить запись снова» в tray"
+        verify="tests/e2e/overlay.spec.ts">
+        re-prompt after snooze
+      </step-413>
+      <step-414 id="P4-414" module="M-UI" status="done" verification="V-M-UI"
+        done-when="вкладки Хранилище + Аудио (устройства)"
+        verify="tests/e2e/settings-storage-audio.spec.ts">
+        settings part 1
+      </step-414>
+      <step-415 id="P4-415" module="M-UI" status="done" verification="V-M-UI"
+        done-when="вкладки Детекция + Модели"
+        verify="tests/e2e/settings-detection-models.spec.ts">
+        settings part 2
+      </step-415>
+      <step-416 id="P4-416" module="M-UI" status="done" verification="V-M-UI"
+        done-when="single instance mutex"
+        verify="cargo test -p mr-app -- single_instance">
+        второй exe → activate first
+      </step-416>
+      <step-417 id="P4-417" module="M-SERVICE" status="done" verification="V-M-SERVICE"
+        done-when="mr-service: API + detector, без tray"
+        verify="cargo test -p mr-service">
+        headless main
+      </step-417>
+      <step-418 id="P4-418" module="M-RECOVERY" status="done" verification="V-M-RECOVERY"
+        done-when="scan incomplete + tray offer"
+        verify="cargo test -p mr-core -- recovery">
+        VF-006; BLOCK_OFFER_RECOVERY
+      </step-418>
+    </Phase-4>
+
+    <Phase-5 name="LLMAndPolish" status="done">
+      <goal>LLM, templates, portable, полный E2E.</goal>
+      <step-501 id="P5-501" module="M-PY-WORKER" status="done" verification="V-M-PY-WORKER"
+        done-when="OpenAI client: base_url, proxy, tls, streaming"
+        verify="pytest python-worker/tests/test_llm_client.py">
+        httpx client config
+      </step-501>
+      <step-502 id="P5-502" module="M-PY-WORKER" status="done" verification="V-M-PY-WORKER"
+        done-when="load YAML template; builtin default"
+        verify="pytest python-worker/tests/test_templates.py">
+        templates_dir
+      </step-502>
+      <step-503 id="P5-503" module="M-PY-WORKER" status="done" verification="V-M-PY-WORKER"
+        done-when="summarize → md sections RU + citations"
+        verify="pytest python-worker/tests/test_summarize_mock.py">
+        BLOCK_SUMMARIZE; VF-005 prep
+      </step-503>
+      <step-504 id="P5-504" module="M-CORE" status="done" verification="VF-005"
+        done-when="re-summarize не трогает transcript bytes"
+        verify="cargo test -p mr-core -- resummarize">
+        summarize only path
+      </step-504>
+      <step-505 id="P5-505" module="M-UI" status="done" verification="V-M-UI"
+        done-when="вкладки LLM + Шаблоны + Consent"
+        verify="tests/e2e/settings-llm.spec.ts">
+        settings part 3
+      </step-505>
+      <step-506 id="P5-506" module="M-UI" status="done" verification="V-M-UI"
+        done-when="tray: пересоздать summary, перетранскрибировать"
+        verify="tests/e2e/tray-actions.spec.ts">
+        tray re-summarize / retranscribe
+      </step-506>
+      <step-507 id="P5-507" module="M-CORE" status="done" verification="VF-001"
+        done-when="consent clipboard optional"
+        verify="cargo test -p mr-core -- consent">
+        consent.enabled branch
+      </step-507>
+      <step-508 id="P5-508" module="M-CORE" status="done" verification="gate-phase-5"
+        done-when="portable/ layout + README.txt"
+        verify="scripts/package-portable.ps1">
+        3 exe + python-worker + config.yaml.example
+      </step-508>
+      <step-509 id="P5-509" module="M-UI" status="done" verification="gate-phase-5"
+        done-when="tech_task.md §21 все пункты"
+        verify="cargo test --workspace &amp;&amp; pytest &amp;&amp; npx playwright test">
+        полный E2E gate
+      </step-509>
+    </Phase-5>
+
+    <Phase-6 name="Production gaps (post-plan)" status="in_progress">
+      <step-601 id="P6-601" module="M-API" status="done" verification="V-M-API"
+        done-when="cargo test --workspace --exclude mr-app зелёный"
+        verify="cargo test --workspace --exclude mr-app">
+        тесты workspace, spawn_blocking для blocking IPC
+      </step-601>
+      <step-602 id="P6-602" module="M-AUDIO" status="done" verification="V-M-AUDIO"
+        done-when="cpal capture + ingest_pcm при record/start"
+        verify="crates/mr-api/src/capture.rs">
+        LiveCapture → core.ingest_pcm
+      </step-602>
+      <step-603 id="P6-603" module="M-PY-WORKER" status="done" verification="V-M-PY-WORKER"
+        done-when="HF GigaAM-v3 snapshot_download; stub только MR_STT_ALLOW_STUB"
+        verify="pytest tests/ -m 'not integration'">
+        model_download + stt_engine transformers
+      </step-603>
+      <step-604 id="P6-604" module="M-DETECTOR" status="done" verification="V-M-UI"
+        done-when="детектор по RMS mic, не hardcoded teams.exe"
+        verify="crates/mr-app/src/detector_loop.rs">
+        mic_signal_active + MR_DETECTOR_PROCESS
+      </step-604>
+      <step-605 id="P6-605" module="M-UI" status="done" verification="gate-phase-5"
+        done-when="mr-app release собирается; portable layout"
+        verify="cargo build --workspace --release &amp;&amp; scripts/package-portable.ps1">
+        Tauri icon + release binaries
+      </step-605>
+    </Phase-6>
+
+    <Phase-AM name="Audio capture migration (PortAudio kit)" status="superseded" superseded-by="Phase-RW" gate="Gate-AM-3">
+      <step id="AM-001" module="docs" status="done" verification="Gate-AM-0"
+        write-scope="requirements.xml, technology.xml, AGENTS.md, config.yaml.example"
+        verify="grep portaudio-kit docs/requirements.xml">
+        Зафиксировать PortAudio-kit primary, WASAPI legacy.
+      </step>
+      <step id="AM-002" module="docs" status="done" verification="V-M-AUDIO-PORTAUDIO"
+        write-scope="knowledge-graph.xml M-AUDIO, M-AUDIO-HELPER"
+        verify="grep M-AUDIO-HELPER docs/knowledge-graph.xml">
+        Граф: M-AUDIO + capture-helper.
+      </step>
+      <step id="AM-003" module="docs" status="done" verification="V-M-AUDIO-PORTAUDIO"
+        write-scope="verification-plan.xml Gate-AM-0..3"
+        verify="grep V-M-AUDIO-PORTAUDIO docs/verification-plan.xml">
+        Верификация portaudio markers.
+      </step>
+      <step id="AM-004" module="docs" status="done" verification="Gate-AM-0"
+        verify="grace-index Phase-AM; audio-loopback-windows.md">
+        Crosswalk UC + loopback doc.
+      </step>
+      <step id="AM-101" module="M-AUDIO-HELPER" status="done"
+        write-scope="capture-helper/capture/*.py vendor"
+        verify="Test-Path capture-helper/capture/device_pick.py">
+        Вендоринг windows-audio-capture-kit.
+      </step>
+      <step id="AM-102" module="M-AUDIO-HELPER" status="done"
+        write-scope="capture_dual.py, capture_stream.py"
+        verify="capture-helper/capture/capture_dual.py exists">
+        Orchestrator dual + live stream.
+      </step>
+      <step id="AM-103" module="scripts" status="done"
+        write-scope="install-capture-helper.ps1, package-portable.ps1"
+        verify="scripts/install-capture-helper.ps1">
+        Portable venv для capture-helper.
+      </step>
+      <step id="AM-201" module="M-AUDIO" status="done"
+        write-scope="portaudio_kit.rs, live.rs CaptureBackend"
+        verify="cargo build -p mr-audio">
+        Backend portaudio-kit в LiveCapture.
+      </step>
+      <step id="AM-202" module="M-AUDIO" status="done"
+        write-scope="portaudio_kit bridge JSON/base64"
+        verify="cargo build -p mr-audio">
+        Subprocess bridge.
+      </step>
+      <step id="AM-203" module="M-AUDIO" status="done"
+        write-scope="run_portaudio_kit_capture ingest 100ms"
+        verify="cargo run -p mr-audio --example capture_record -- --secs 12">
+        Live ingest capture_stream (рекомендуется ≥12 с).
+      </step>
+      <step id="AM-204" module="M-AUDIO" status="done"
+        write-scope="preflight_portaudio in wasapi_capture::preflight_loopback"
+        verify="cargo run -p mr-audio --example canonical_audio_check">
+        Preflight через capture_dual.
+      </step>
+      <step id="AM-205" module="M-CONFIG" status="done"
+        write-scope="default_capture_backend portaudio-kit"
+        verify="cargo test -p mr-config">
+        Default config backend.
+      </step>
+      <step id="AM-301" module="M-CORE" status="done" verification="V-M-CORE" verify="cargo test -p mr-core" />
+      <step id="AM-302" module="M-UI" status="done" verification="P4-414" verify="settings.html audio-capture-hint" />
+      <step id="AM-303" module="M-DETECTOR" status="done" verification="V-M-DETECTOR" verify="last_capture_peak_rms" />
+      <step id="AM-304" module="scripts" status="done" verification="Gate-AM-3" verify="scripts/audio-smoke-matrix.ps1" />
+      <step id="AM-305" module="M-AUDIO" status="done" verification="Gate-AM-4" verify="examples/legacy-wasapi" />
+      <step id="AM-401" module="M-AUDIO-LEGACY" status="done"
+        write-scope="wasapi-legacy; BLOCK_LEGACY_WASAPI_BACKEND"
+        verify="grep wasapi-legacy crates/mr-audio/src/live.rs">
+        Legacy WASAPI за флагом.
+      </step>
+      <step id="AM-402" module="M-AUDIO" status="done" verification="Gate-AM-4"
+        verify="grep BLOCK_APP_LOOPBACK_DISABLED">
+        application_loopback только MR_ALLOW_APP_LOOPBACK=1.
+      </step>
+      <step id="AM-403" module="docs" status="done" verification="Gate-AM-4"
+        verify="research-brief; deep-research cross-links">
+        Закрытие research track.
+      </step>
+    </Phase-AM>
+
+    <Phase-UI name="UI responsiveness and tray gating" status="done" gate="Gate-Phase-UI">
+      <goal>Отзывчивый tray: disabled по state, async stop/finalize, фоновый transcribe.</goal>
+      <step id="P7-701" module="M-UI" status="done" verification="VF-UI-001"
+        write-scope="crates/mr-app/src/tray_menu.rs, tray.rs assemble_tray_menu"
+        verify="cargo test -p mr-app --lib tray_menu">
+        TrayMenuFlags + menu enabled matrix.
+      </step>
+      <step id="P7-702" module="M-UI" status="done" verification="VF-UI-001"
+        write-scope="tray.rs spawn_tray_status_loop, refresh_tray_menu"
+        verify="manual tray state sync">
+        BLOCK_TRAY_MENU_SYNC on state change.
+      </step>
+      <step id="P7-703" module="M-API" status="done" verification="VF-UI-001"
+        write-scope="crates/mr-api health; state snake_case, active_meeting_id"
+        verify="cargo test -p mr-api -- health_config">
+        /health v2 fields.
+      </step>
+      <step id="P7-711" module="M-UI" status="done" verification="VF-UI-001"
+        write-scope="tray.rs handle_tray_menu async threads"
+        verify="grep BLOCK_TRAY_ACTION_QUEUED">
+        Tray record actions non-blocking.
+      </step>
+      <step id="P7-712" module="M-API" status="done" verification="VF-UI-001"
+        write-scope="crates/mr-api record_stop schedule_post_stop"
+        verify="cargo test -p mr-api -- record_flow">
+        BLOCK_STOP_ACCEPTED; transcribe without await.
+      </step>
+      <step id="P7-713" module="M-API" status="done" verification="VF-UI-001"
+        write-scope="crates/mr-api/src/health_cache.rs"
+        verify="health uses try_lock + cache">
+        Worker health cache 5s.
+      </step>
+      <step id="P7-714" module="M-UI" status="done" verification="VF-UI-001"
+        write-scope="tray.rs build_tray fast menu"
+        verify="tray shows before device enum">
+        Devices load async after tray create.
+      </step>
+      <step id="P7-721" module="M-CORE" status="done" verification="VF-UI-001"
+        write-scope="orchestrator stop_recording StopRecordingOutcome, run_deferred_post_stop"
+        verify="cargo test -p mr-core -- record_stop">
+        BLOCK_CAPTURE_STOPPED, BLOCK_FINALIZE_DEFERRED.
+      </step>
+      <step id="P7-722" module="M-API" status="done" verification="VF-UI-001"
+        write-scope="record_stop + spawn_blocking post-stop"
+        verify="cargo test -p mr-api">
+        Async finalize + transcribe job.
+      </step>
+      <step id="P7-723" module="M-CONFIG" status="done" verification="VF-UI-001"
+        write-scope="AudioConfig defer_finalize_on_stop, write_mixed_wav; config.yaml.example"
+        verify="cargo test -p mr-config">
+        Config flags documented.
+      </step>
+    </Phase-UI>
+
+    <Phase-RT-1 name="Realtime STT без overlap (тест 5s)" status="superseded" superseded-by="Phase-RW" gate="Gate-Phase-RT-1"
+      plan-ref="docs/realtime-transcription-plan.xml#RT-1">
+      <goal>Live STT, disjoint chunks, chunk_duration_sec=5 для тестов; без склейки overlap.</goal>
+      <step id="P8-800" module="M-CONFIG" status="done" verification="VF-RT-001"
+        write-scope="config.yaml.example, mr-config defaults, chunk_overlap_sec=0"
+        verify="cargo test -p mr-config">
+        Тестовый профиль: 5 с, overlap 0.
+      </step>
+      <step id="P8-801" module="M-RECORDER" status="done" verification="VF-RT-001"
+        write-scope="TrackRecorder timeline offset at chunk close"
+        verify="cargo test -p mr-recorder">
+        recorded_timeline_sec_at_chunk для offset_sec.
+      </step>
+      <step id="P8-802" module="M-PY-WORKER" status="done" verification="VF-RT-001"
+        write-scope="transcript.py, main.py, stt_engine.py, openapi-worker.yaml"
+        verify="pytest python-worker/tests/test_segments.py">
+        track + speaker в segments.jsonl.
+      </step>
+      <step id="P8-811" module="M-CORE" status="done" verification="VF-RT-001"
+        write-scope="stt_scheduler.rs, ingest_bridge.rs, orchestrator.rs"
+        verify="cargo test -p mr-core -- stt_scheduler">
+        SttScheduler queue; ingest enqueue; stop drain. Заменяет backlog P7-724.
+      </step>
+      <step id="P8-812" module="M-CONFIG" status="done" verification="VF-RT-001"
+        write-scope="SttConfig live_transcribe_enabled"
+        verify="cargo test -p mr-config">
+      </step>
+      <step id="P8-813" module="M-CORE" status="done" verification="VF-RT-001"
+        write-scope="run_transcribe_pipeline dedup"
+        verify="VF-RT-001 S1">
+        Post-stop только недостающие chunks.
+      </step>
+      <step id="P8-821" module="M-PY-WORKER" status="done" verification="VF-RT-001"
+        write-scope="merge_incremental, meeting.md patch"
+        verify="pytest incremental merge">
+      </step>
+      <step id="P8-822" module="M-CORE" status="done" verification="VF-RT-001"
+        write-scope="stt_scheduler debounced merge"
+        verify="VF-RT-001 manual meeting.md during record">
+      </step>
+      <step id="P8-842" module="M-CORE,M-PY-WORKER" status="done" verification="VF-RT-001"
+        write-scope="log markers BLOCK_STT_*"
+        verify="grep markers in tests">
+      </step>
+    </Phase-RT-1>
+
+    <Phase-RT-2 name="Overlap и merge стыков" status="superseded" superseded-by="Phase-RW" gate="Gate-Phase-RT-2"
+      plan-ref="docs/realtime-transcription-plan.xml#RT-2" depends="Gate-Phase-RT-1">
+      <goal>Sliding overlap, merge dedup, concat_hop без удвоения PCM.</goal>
+      <step id="P8-901" module="M-CONFIG" status="done" verification="VF-RT-002"
+        write-scope="chunk_overlap_sec validate"
+        verify="cargo test -p mr-config overlap">
+      </step>
+      <step id="P8-902" module="M-RECORDER" status="done" verification="VF-RT-002"
+        write-scope="TrackRecorder hop drain"
+        verify="cargo test -p mr-recorder sliding_overlap">
+      </step>
+      <step id="P8-903" module="M-RECORDER" status="done" verification="VF-RT-002"
+        write-scope="concat_hop_wav_chunks finalize"
+        verify="cargo test -p mr-recorder concat_hop">
+      </step>
+      <step id="P8-904" module="M-PY-WORKER" status="done" verification="VF-RT-002"
+        write-scope="merge_segments overlap_trim"
+        verify="pytest test_merge_overlap">
+      </step>
+      <step id="P8-905" module="M-PY-WORKER" status="pending" verification="VF-RT-002" optional="true"
+        write-scope="text dedup LCS on overlap zone">
+      </step>
+      <step id="P8-906" module="M-CORE" status="done" verification="VF-RT-002"
+        write-scope="SttScheduler window metadata"
+        verify="VF-RT-002 O1 O2 integration">
+      </step>
+    </Phase-RT-2>
+
+    <Phase-RW name="Core rework: WASAPI capture, post-stop STT, lifecycle" status="done" gate="Gate-Phase-RW"
+      plan-ref="docs/core-rework-plan.xml" supersedes="Phase-AM,Phase-RT-1,Phase-RT-2">
+      <step id="RW-001" module="docs" status="done" verification="Gate-Phase-RW"
+        verify="core-rework-plan.xml + Phase-RW в development-plan/verification/knowledge-graph/grace-index">Планирование и артефакты GRACE.</step>
+      <step id="RW-101" module="M-AUDIO" status="done" verification="Gate-Phase-RW"
+        verify="cargo test -p mr-audio resample">Resampler: 48k/44.1k → 16k; тон 1 кГц сохраняется (амплитуда ±1 дБ), тон 10 кГц подавлен ≥ 40 дБ; блочная обработка = цельная.</step>
+      <step id="RW-102" module="M-AUDIO" status="done" verification="Gate-Phase-RW"
+        verify="cargo test -p mr-audio pairing">FramePairer: mic-такт, zero-fill system, clamp дрейфа, без потерь mic.</step>
+      <step id="RW-103" module="M-AUDIO" status="done" verification="Gate-Phase-RW"
+        verify="cargo build -p mr-audio; examples/capture_probe">CaptureStream (wasapi): mix-format, polling shared, f32/i16/i24/i32 → mono, классификация CaptureBlocked.</step>
+      <step id="RW-104" module="M-AUDIO" status="done" verification="Gate-Phase-RW"
+        verify="cargo test -p mr-audio live_mock">LiveCapture: потоки mic/loopback + pairer + IngestFn, stop ≤ 1 с, reopen loopback при смене default device, уровни.</step>
+      <step id="RW-105" module="M-AUDIO,M-UI,M-SERVICE" status="done" verification="Gate-Phase-RW"
+        verify="cargo check --workspace">devices/preflight/mic_self_test in-process; удалить legacy-модули и capture-helper; адаптировать mr-app/mr-service.</step>
+      <step id="RW-106" module="M-CONFIG" status="done" verification="Gate-Phase-RW"
+        verify="cargo test -p mr-config">Defaults: chunk 30 с, overlap 0; capture_backend и live_transcribe — deprecated (игнор + warn); stt.model_variant default gigaam-v3-e2e-rnnt.</step>
+      <step id="RW-201" module="M-PY-WORKER" status="done" verification="Gate-Phase-RW"
+        verify="pytest tests/test_stt_engine.py">stt_engine: onnx-asr + VAD, load lock, маппинг variant, пустой/тихий файл → [].</step>
+      <step id="RW-202" module="M-PY-WORKER" status="done" verification="Gate-Phase-RW"
+        verify="pytest tests/test_merge_tracks.py tests/test_markdown.py">transcript: merge mic/system по времени, bleed filter, абзацы; markdown с frontmatter и якорями.</step>
+      <step id="RW-203" module="M-PY-WORKER" status="done" verification="Gate-Phase-RW"
+        verify="pytest tests/test_jobs.py">Job API + JobRunner; удалить transcribe_chunk/merge_transcript/bleed_gate; summarize читает merged.json.</step>
+      <step id="RW-204" module="M-PY-WORKER" status="done" verification="Gate-Phase-RW"
+        verify="pytest tests/test_download.py">model_download: onnx-asr файлы в models_dir/&lt;variant&gt; + silero-vad; requirements без torch.</step>
+      <step id="RW-301" module="M-IPC" status="done" verification="Gate-Phase-RW"
+        verify="cargo test -p mr-ipc">WorkerClient: start_transcribe_job, job_status; таймауты 10 с.</step>
+      <step id="RW-302" module="M-CORE" status="done" verification="Gate-Phase-RW"
+        verify="cargo test -p mr-core post_process">PostProcessQueue: finalize → transcribe → summarize; error-статусы; не держит orchestrator lock; удалить stt_scheduler/chunks_done.</step>
+      <step id="RW-303" module="M-CORE,M-RECOVERY" status="done" verification="Gate-Phase-RW"
+        verify="cargo test -p mr-core recovery">Авто-восстановление незавершённых встреч при старте.</step>
+      <step id="RW-304" module="M-API,M-CLI" status="done" verification="Gate-Phase-RW"
+        verify="cargo test -p mr-api">API/CLI через очередь; /health без load_config.</step>
+      <step id="RW-401" module="M-UI" status="done" verification="Gate-Phase-RW"
+        verify="cargo check -p mr-app; лог: BLOCK_LOAD_FILE ≤ 1 на старт+сохранение">Config cache, tray poll 2 с, async-команды, devices in-process.</step>
+      <step id="RW-501" module="M-AUDIO,M-DETECTOR,M-UI" status="done" verification="Gate-Phase-RW"
+        verify="cargo test -p mr-detector; examples/sessions_probe">Детектор на audio sessions + pid snooze.</step>
+      <step id="RW-601" module="scripts,docs" status="done" verification="Gate-Phase-RW"
+        verify="scripts/package-portable.ps1; README">Packaging без capture-helper; tech_task/README/technology sync; заметка про KES.</step>
+      <step id="RW-701" module="all" status="done" verification="Gate-Phase-RW"
+        verify="Gate-Phase-RW">E2E на синтетике: wav → CLI transcribe → meeting.md с русским текстом; cargo test --workspace; pytest.</step>
+    </Phase-RW>
+
+    <Phase-KT-0 name="Kontur Talk: контракт и локальный приём" status="in-progress" gate="Gate-Phase-KT-0"
+      plan-ref="docs/ktalk-integration-plan.xml" detail-ref="docs/ktalk-design-detail.xml">
+      <step id="P9-900" module="M-KT-CONTRACT" status="done" verification="Gate-Phase-KT-0"
+        verify="cargo test -p mr-ktalk -- bundle_roundtrip">CaptureBundle: типы (serde) + docs/capture-bundle.schema.json + roundtrip-тест.</step>
+      <step id="P9-901" module="M-KT-INGEST" status="done" verification="Gate-Phase-KT-0"
+        verify="cargo test -p mr-ktalk -- ingest">Ingest WS+REST на /ktalk/*: разбор control+audioframe, пер-трековый WAV, ack, backpressure.</step>
+      <step id="P9-902" module="M-KT-INGEST,M-CORE" status="done" verification="Gate-Phase-KT-0"
+        verify="cargo test -p mr-ktalk -- ingest_to_core">Проводка ingest→mr-core: hello→meeting, bye→enqueue PostJob::Process.</step>
+      <step id="P9-902b" module="M-PY-WORKER" status="done" verification="Gate-Phase-KT-0"
+        verify="pytest python-worker/tests/test_ktalk_tracks.py">Воркер потребляет пер-трековые WAV + participants из audio/ktalk.json: транскрибация по дорожке, speaker=resolve_speaker(key); mic-bleed не трогает.</step>
+      <step id="P9-903" module="M-PY-WORKER" status="done" verification="Gate-Phase-KT-0"
+        verify="pytest python-worker/tests/test_speaker_from_key.py">markdown_export: speaker=display_name по participant_key; self→«Вы», mixed→«Собеседник».</step>
+      <step id="P9-904" module="M-KT-AUTH" status="done" verification="Gate-Phase-KT-0"
+        verify="cargo test -p mr-ktalk -- auth_broker">Брокер учётки: PUT/GET токена, шифрование at-rest (DPAPI), TTL/stale.</step>
+      <step id="P9-905" module="M-KT-AUTH,M-KT-EXT" status="code-complete" verification="Gate-Phase-KT-0"
+        verify="live: расширение публикует токен в брокер">Писатель: чтение localStorage.session.data.token (+expiresAt) → PUT в брокер.</step>
+    </Phase-KT-0>
+
+    <Phase-KT-1 name="Kontur Talk: Модель 1 (браузерное расширение)" status="in-progress" gate="Gate-Phase-KT-1"
+      plan-ref="docs/ktalk-integration-plan.xml" detail-ref="docs/ktalk-design-detail.xml">
+      <step id="P9-910" module="M-KT-EXT" status="code-complete" verification="Gate-Phase-KT-1"
+        verify="load unpacked; инжект на *.ktalk.ru">MV3-скелет: content-script MAIN+ISOLATED, SW WS-клиент в ingest.</step>
+      <step id="P9-911" module="M-KT-EXT" status="code-complete" verification="Gate-Phase-KT-1"
+        verify="E2E: одна дорожка в ingest">Хук RTCPeerConnection + AudioWorklet → PCM16 → SW → ingest.</step>
+      <step id="P9-912" module="M-KT-EXT" status="code-complete" verification="Gate-Phase-KT-1"
+        verify="IdentityMap из AudioSourcesMap+presence">Хуки DataChannel+WebSocket: ssrc→owner→{key,nick}; track_add с participant_key.</step>
+      <step id="P9-913" module="M-KT-EXT" status="code-complete" verification="Gate-Phase-KT-1"
+        verify="live dominant events">DominantSpeakerEndpointChangeEvent → events[].</step>
+      <step id="P9-914" module="M-KT-EXT" status="code-complete" verification="Gate-Phase-KT-1"
+        verify="track_id→participant_key стабильно">track→endpoint→participant_key; переназначение слотов.</step>
+      <step id="P9-915" module="M-KT-EXT,M-KT-INGEST" status="pending" verification="Gate-Phase-KT-1" vf="VF-KT-1"
+        verify="E2E реальная встреча → meeting.md с именами">Отправка CaptureBundle в ingest; проверка на живой встрече 2-3 чел. ВЕХА MS-1.</step>
+      <step id="P9-916" module="M-KT-EXT" status="pending" verification="Gate-Phase-KT-1"
+        verify="оппортунистически на встрече 3+">IQ-5: каждому активному спикеру свой SSRC, иначе fallback микс+dominant.</step>
+    </Phase-KT-1>
+
+    <Phase-KT-2 name="Kontur Talk: Модель 3 (загрузчик записей, чистый API)" status="pending" gate="Gate-Phase-KT-2"
+      plan-ref="docs/ktalk-integration-plan.xml" detail-ref="docs/ktalk-design-detail.xml">
+      <step id="P9-920" module="M-KT-REC" status="done" verification="Gate-Phase-KT-2"
+        verify="cargo test -p mr-ktalk -- recordings_list">GET /api/recordings (пагинация) + /recording-blob range; токен из брокера.</step>
+      <step id="P9-921" module="M-KT-REC" status="done" verification="Gate-Phase-KT-2"
+        verify="cargo test -p mr-ktalk -- rec_extract">ffmpeg extract wav → CaptureBundle(source=recording, kind=mixed).</step>
+      <step id="P9-922" module="M-KT-REC,M-CORE" status="done" verification="Gate-Phase-KT-2"
+        verify="cargo test -p mr-ktalk -- rec_dedup">Инкрементальный опрос: дедуп по recording key.</step>
+      <step id="P9-923" module="M-KT-REC" status="pending" verification="Gate-Phase-KT-2" vf="VF-KT-2"
+        verify="E2E одна запись → transcript">Проводка в транскрипцию; микс → диаризация fallback. ЖДЁТ валидного токена.</step>
+    </Phase-KT-2>
+
+    <Phase-KT-3 name="Kontur Talk: Модель 2 (headless-бот)" status="in-progress" gate="Gate-Phase-KT-3"
+      plan-ref="docs/ktalk-integration-plan.xml">
+      <step id="P9-930" module="M-KT-BOT" status="code-complete" verification="Gate-Phase-KT-3"
+        verify="node bot.js --login; headless join">Puppeteer + Chromium с расширением + сохранённый профиль (durable auth).</step>
+      <step id="P9-931" module="M-KT-BOT" status="code-complete" verification="Gate-Phase-KT-3"
+        verify="E2E одна встреча headless → meeting.md">Join по ссылке, авто-mute (селекторы UI калибруются вживую), захват через расширение.</step>
+      <step id="P9-932" module="M-KT-BOT" status="code-complete" verification="Gate-Phase-KT-3"
+        verify="N инстансов изолированы">Оркестратор нескольких встреч: инстанс Chromium на встречу, лимиты ресурсов.</step>
+      <step id="P9-933" module="M-KT-BOT" status="code-complete" verification="Gate-Phase-KT-3"
+        verify="reconnect при разрыве">Watchdog: переподключение, протухший токен → re-auth, рестарт инстанса.</step>
+      <step id="P9-934" module="M-KT-BOT" status="code-complete" verification="Gate-Phase-KT-3"
+        verify="graceful stop без потери хвоста">Корректная остановка: дослать остаток PCM, закрыть bundle (bye по unload есть).</step>
+    </Phase-KT-3>
+
+    <Phase-KT-4 name="Kontur Talk: облако и разнос по машинам" status="deferred" gate="Gate-Phase-KT-4"
+      plan-ref="docs/ktalk-integration-plan.xml" note="OD-2 РЕШЕНО: пока один узел + файловый шов (текущая очередь). Разнос — по потребности.">
+      <step id="P9-940" module="M-KT-CLOUD" status="deferred" verification="Gate-Phase-KT-4"
+        verify="bundle в object store + очередь">object store (S3-совм.) + очередь вместо файлового шва.</step>
+      <step id="P9-941" module="M-KT-CLOUD" status="deferred" verification="Gate-Phase-KT-4"
+        verify="два узла: capture-box, stt-box">Роли узлов + конфиг развёртывания.</step>
+      <step id="P9-942" module="M-KT-CLOUD" status="deferred" verification="Gate-Phase-KT-4"
+        verify="backpressure: лаг не теряет данные">Нон-стоп сегментация + очередь с backpressure.</step>
+      <step id="P9-943" module="M-KT-CLOUD" status="deferred" verification="Gate-Phase-KT-4"
+        verify="at-rest шифрование + доступ">Шифрование at-rest, доступ, ретеншн.</step>
+      <step id="P9-944" module="M-KT-CLOUD" status="deferred" verification="Gate-Phase-KT-4"
+        verify="масштабирование stt-воркеров">Горизонтальное масштабирование по глубине очереди.</step>
+    </Phase-KT-4>
+  </ImplementationOrder>
+
+  <StepSummary>
+    <total-steps>117</total-steps>
+    <phase-count>11</phase-count>
+    <rt-transcription-plan-ref>docs/realtime-transcription-plan.xml</rt-transcription-plan-ref>
+    <audio-migration-ref>docs/audio-capture-migration.xml</audio-migration-ref>
+    <core-rework-ref>docs/core-rework-plan.xml</core-rework-ref>
+    <parallelizable-after>
+      P1-104..107 после P1-103; P2-202||P2-203 после P2-201; P4-401..403 после P2-211; P4-410..415 после P4-409
+    </parallelizable-after>
+    <critical-path>P0 → P1 → P2-208 → P3-307 → P4-404 → P5-509; audio: AM-101 → AM-203 → AM-304</critical-path>
+  </StepSummary>
+
+  <ExecutionPolicy>
+    <default-profile>balanced</default-profile>
+    <controller-owns>docs/development-plan.xml, docs/knowledge-graph.xml, docs/verification-plan.xml, docs/openapi.yaml</controller-owns>
+    <worker-owns>crates/*, python-worker/*, tests/* module-local only</worker-owns>
+    <max-fix-attempts-per-step>2</max-fix-attempts-per-step>
+    <replan-trigger>Новый crate/зависимость вне technology.xml; изменение tech_task.md scope.</replan-trigger>
+    <checkpoint-requirement>commands-run, log markers, status шага в development-plan.</checkpoint-requirement>
+  </ExecutionPolicy>
+</DevelopmentPlan>

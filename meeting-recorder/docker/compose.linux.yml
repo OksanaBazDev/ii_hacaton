@@ -1,0 +1,142 @@
+name: meeting-recorder-linux
+
+# Linux-стек meeting-recorder: recorder (Rust) + worker (STT) + bot (Chromium/Playwright-подобный CDP).
+# Всё в контейнерах, общий том ../data → /data (один и тот же путь виден всем трём сервисам,
+# поэтому MR_PATH_MAP не нужен: recorder присылает воркеру /data/meetings/<id> как есть).
+#
+# Вход в Dion — гостем по коду доступа: MR_GUEST_CODE в docker/.env.linux (не в git).
+# Запуск: см. docker/README.md, раздел «Linux-сервер (Debian 13, Docker)».
+#
+# Отличия от docker/compose.yml (Windows):
+#   * recorder и bot тоже в контейнерах (recorder НЕ спавнит демон: MR_KTALK_DAEMON_EXTERNAL=1);
+#   * адреса по именам сервисов: MR_WORKER_URL=http://worker:17341, MR_KTALK_DAEMON_URL=http://bot:17342;
+#   * куки/DPAPI не используются вовсе (гостевой вход), Chrome — Linux-Chromium из образа.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  recorder:
+    build:
+      context: ..
+      dockerfile: docker/recorder.Dockerfile
+    image: meeting-recorder/recorder:local
+    container_name: mr-lx-recorder
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      MEETING_RECORDER_HOME: /app
+      RUST_LOG: ${RUST_LOG:-info}
+      # JSON-логи ещё и в stdout: docker logs mr-lx-recorder
+      MR_LOG_STDOUT: "1"
+      # Worker — отдельный контейнер: адрес важнее api.host (0.0.0.0 = bind API).
+      MR_WORKER_URL: http://worker:17341
+      # Bot — внешний демон: recorder его не запускает и не убивает, только проксирует control-HTTP.
+      MR_KTALK_DAEMON_URL: http://bot:17342
+      MR_KTALK_DAEMON_EXTERNAL: "1"
+    ports:
+      # API/ingest наружу не торчит: только loopback хоста (ssh-туннель для импорта в workplace).
+      - "${MR_BIND_ADDR:-127.0.0.1}:${RECORDER_PORT:-17340}:17340"
+    volumes:
+      - ${MR_DATA_DIR:-../data}:/data
+    depends_on:
+      worker:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:17340/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1g
+
+  worker:
+    build:
+      context: ../python-worker
+      dockerfile: ../docker/worker.Dockerfile
+    image: meeting-recorder/worker:local
+    container_name: mr-lx-worker
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      MEETING_RECORDER_MODELS_DIR: /data/models
+      MEETING_RECORDER_TEMPLATES_DIR: /data/templates
+      MEETING_RECORDER_MODEL_VARIANT: ${MR_MODEL_VARIANT:-gigaam-v3-e2e-rnnt}
+      # recorder присылает /data/meetings/<id> — путь одинаковый, map не нужен (оставлен на случай смены).
+      MR_PATH_MAP: "/data=/data"
+    ports:
+      - "${MR_BIND_ADDR:-127.0.0.1}:${WORKER_PORT:-17341}:17341"
+    volumes:
+      - ${MR_DATA_DIR:-../data}:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:17341/health').status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 6g
+        reservations:
+          memory: 1g
+
+  bot:
+    build:
+      context: ..
+      dockerfile: docker/bot.Dockerfile
+    image: meeting-recorder/bot:local
+    container_name: mr-lx-bot
+    restart: unless-stopped
+    logging: *default-logging
+    # Chromium: /dev/shm по умолчанию 64 МБ — с 1 ГБ стабильнее на длинных встречах.
+    shm_size: "1gb"
+    environment:
+      CHROME_PATH: /usr/bin/chromium
+      MR_CHROME_NO_SANDBOX: "1"
+      MR_IN_CONTAINER: "1"
+      KTALK_BROKER: http://recorder:17340
+      KTALK_DAEMON_BIND: 0.0.0.0
+      KTALK_DAEMON_PORT: "17342"
+      KTALK_BOT_PROFILE: /home/node/bot-profile-static
+      KTALK_BOT_MAX: "2"
+      # Гостевой вход Dion: код доступа ТОЛЬКО из env (docker/.env.linux, не в git).
+      MR_GUEST_CODE: ${MR_GUEST_CODE:-}
+      MR_BOT_NAME: ${MR_BOT_NAME:-Ассистент}
+      # Ссылки, которые бот откроет при старте (пусто — отправлять через recorder POST /ktalk/bot).
+      MR_BOT_MEETINGS: ${MR_BOT_MEETINGS:-}
+      AVATAR_URL: ${AVATAR_URL:-}
+      AVATAR_RENDERER: ${AVATAR_RENDERER:-}
+      AVATAR_STREAM_URL: ${AVATAR_STREAM_URL:-}
+      MR_FAKE_VIDEO: /home/node/avatar.y4m
+    ports:
+      # не обязателен для работы (recorder ходит по имени сервиса) — для диагностики.
+      - "${MR_BIND_ADDR:-127.0.0.1}:${BOT_PORT:-17342}:17342"
+    volumes:
+      # Профиль Chrome (гостевой вход его не использует, но профиль нужен Chromium для записи).
+      - bot-profile:/home/node/bot-profile
+      - ./avatar.y4m:/home/node/avatar.y4m:ro
+    depends_on:
+      - recorder
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:17342/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 3g
+
+volumes:
+  bot-profile:

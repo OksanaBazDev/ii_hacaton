@@ -1,0 +1,251 @@
+﻿<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Avatar В· stream</title>
+<style>
+  :root{ --pulse:0; --glow:0.12; }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#0b0d10;overflow:hidden;font-family:Segoe UI,Arial,sans-serif}
+  #stage{position:relative;width:100vw;height:100vh;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  #face{max-width:100%;max-height:100%;object-fit:contain;transform:scale(calc(1 + var(--pulse)*0.012));
+        transition:transform 90ms linear;will-change:transform}
+  #simli{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none;opacity:0;
+         transition:opacity .35s ease;background:#0b0d10}
+  #vignette{position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 240px rgba(0,0,0,.65)}
+  #ring{position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 0 3px rgba(90,170,255,calc(var(--glow)*0.9))}
+  #badge{position:absolute;left:14px;bottom:12px;color:#9fb3c8;font-size:13px;
+        background:rgba(10,14,20,.55);border:1px solid rgba(120,160,200,.25);border-radius:8px;
+        padding:6px 10px;backdrop-filter:blur(6px);max-width:80vw}
+  #badge b{color:#e6f0ff;font-weight:600}
+  #hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+        color:#cfe3ff;background:rgba(5,8,12,.75);font-size:17px;cursor:pointer;text-align:center;padding:24px}
+  #hint small{display:block;color:#7f93a8;margin-top:10px;font-size:13px}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<div id="stage">
+  <img id="face" alt="avatar">
+  <video id="simli" autoplay playsinline muted></video>
+  <audio id="simli-audio" autoplay></audio>
+  <div id="vignette"></div>
+  <div id="ring"></div>
+  <div id="badge">загрузка…</div>
+  <div id="hint">Нажмите, чтобы включить звук</div>
+</div>
+<script type="module">
+const clean = new URLSearchParams(location.search).has('clean');
+const sound = new URLSearchParams(location.search).has('sound');
+const badge = document.getElementById('badge');
+const face  = document.getElementById('face');
+const video = document.getElementById('simli');
+const hint  = document.getElementById('hint');
+if (clean && !sound) { badge.classList.add('hidden'); hint.classList.add('hidden'); }
+
+let ctx = null, analyser = null, current = null, queue = [], playing = false;
+let simli = null, simliReady = false, mode = 'photo';
+
+function ensureAudio(){
+  if (!ctx) {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    analyser = ctx.createAnalyser(); analyser.fftSize = 512; analyser.connect(ctx.destination);
+  }
+  if (ctx.state === 'suspended') ctx.resume();
+  try {
+    const sa = document.getElementById('simli-audio');
+    if (sa) { sa.muted = false; const p = sa.play(); if (p && p.catch) p.catch(() => {}); }
+  } catch (e) { report('audio', String(e)); }
+  hint.classList.add('hidden');
+  return ctx;
+}
+window.__avatarEnable = () => ensureAudio();
+
+hint.addEventListener('click', () => ensureAudio());
+document.body.addEventListener('click', () => ensureAudio(), { once: true });
+
+const data = new Uint8Array(256);
+function meter(){
+  if (analyser) {
+    analyser.getByteTimeDomainData(data);
+    let sum = 0;
+    for (let i=0;i<data.length;i++){ const v=(data[i]-128)/128; sum += v*v; }
+    const rms = Math.sqrt(sum/data.length);
+    document.documentElement.style.setProperty('--pulse', Math.min(1, rms*7).toFixed(3));
+    document.documentElement.style.setProperty('--glow', (0.10 + Math.min(1, rms*7)*0.55).toFixed(3));
+  }
+  requestAnimationFrame(meter);
+}
+meter();
+
+function setSpeaking(on){
+  document.documentElement.style.setProperty('--glow', on ? '0.35' : '0.12');
+}
+
+// в”Ђв”Ђ Simli: РЅР°СЃС‚РѕСЏС‰РёР№ Р»РёРїСЃРёРЅРє в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+function report(where, err){
+  try {
+    fetch('api/log', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({where, message: (err && (err.stack || err.message)) || String(err)})});
+  } catch(e) {}
+}
+window.addEventListener('error', (e) => report('window.error', e.message));
+window.addEventListener('unhandledrejection', (e) => report('unhandledrejection', e.reason));
+
+async function initSimli(){
+  try {
+    const info = await (await fetch('api/info')).json();
+    mode = info.renderer;
+    if (mode !== 'simli') return;
+    badge.textContent = 'Simli: создаю сессию…';
+    const r = await fetch('api/simli/session', {method:'POST'});
+    const j = await r.json();
+    if (!j.ok) { badge.textContent = 'Simli: ' + (j.reason || 'ошибка'); report('token', j.reason); return; }
+    report('token', 'ok len=' + (j.session_token||'').length);
+
+    const mod = await import('https://cdn.jsdelivr.net/npm/simli-client@3.2.0/+esm');
+    report('sdk', 'loaded, SimliClient=' + (typeof mod.SimliClient));
+
+    // РІР°Р¶РЅРѕ: РІРёРґРµРѕ РґРѕР»Р¶РЅРѕ Р±С‹С‚СЊ РІРёРґРёРјС‹Рј (РЅРµ display:none) РµС‰С‘ РґРѕ start()
+    video.style.display = 'block';
+    simli = new mod.SimliClient(j.session_token, video, document.getElementById('simli-audio'), null, mod.LogLevel.WARN);
+    simli.on('error', (e) => { simliReady = false; badge.textContent = 'Simli: ' + e; report('simli.event', e); });
+    simli.on('stop', () => { simliReady = false; report('simli.event', 'stop'); });
+    await simli.start();
+    simliReady = true;
+    video.style.opacity = '1';
+    try { video.muted = true; await video.play(); } catch (e) { report('video.play', String(e)); }
+    setTimeout(() => {
+      if (simliReady && (!video.videoWidth || video.readyState < 2)) {
+        report('video', 'no frames after start');
+        simliReady = false;
+        try { simli = null; } catch (_) {}
+        face.style.display = '';
+        video.style.opacity = '0';
+        badge.textContent = 'Аватар: фото';
+      }
+    }, 5000);
+    face.style.display = 'none';
+    badge.textContent = 'Simli активен В· ' + (j.width||'') + 'Г—' + (j.height||'');
+    report('start', 'ok');
+
+    // Р°РІС‚РѕР·РІСѓРє РІ Р±СЂР°СѓР·РµСЂРµ С‡Р°СЃС‚Рѕ Р·Р°Р±Р»РѕРєРёСЂРѕРІР°РЅ вЂ” РїСЂРѕР±СѓРµРј Рё РїРѕРґСЃРєР°Р·С‹РІР°РµРј
+    const a = document.getElementById('simli-audio');
+    try {
+      await a.play();
+      report('audio', 'autoplay ok');
+      hint.classList.add('hidden');
+    } catch (err) {
+      report('audio', 'autoplay blocked: ' + err.message);
+      hint.innerHTML = 'рџ”Љ Нажмите, чтобы включить звук<small>Р±СЂР°СѓР·РµСЂ Р±Р»РѕРєРёСЂСѓРµС‚ Р°РІС‚РѕРІРѕСЃРїСЂРѕРёР·РІРµРґРµРЅРёРµ</small>';
+      hint.classList.remove('hidden');
+    }
+    hint.addEventListener('click', async () => {
+      try { await ensureAudio(); await a.play(); hint.classList.add('hidden'); report('audio', 'click unlock ok'); }
+      catch (e) { report('audio', 'click unlock failed: ' + e.message); }
+    });
+  } catch (e) {
+    const msg = (e && e.message ? e.message : String(e));
+    report('initSimli', e);
+    face.style.display = '';
+    if (/RATE LIMIT/i.test(msg)) {
+      badge.textContent = 'РЎР»РѕС‚ Simli Р·Р°РЅСЏС‚ вЂ” РѕСЃРІРѕР±РѕР¶РґР°СЋ Рё РїСЂРѕР±СѓСЋ СЃРЅРѕРІР°вЂ¦';
+      try { if (simli) await simli.stop(); } catch(_) {}
+      simli = null; simliReady = false;
+      setTimeout(() => initSimli(), 5000);
+      return;
+    }
+    badge.textContent = 'Simli РЅРµРґРѕСЃС‚СѓРїРµРЅ вЂ” СЂРµР¶РёРј С„РѕС‚Рѕ (' + msg + ')';
+    video.style.display = 'none';
+  }
+}
+
+// РѕСЃРІРѕР±РѕР¶РґР°РµРј СЃР»РѕС‚, РєРѕРіРґР° СЃС‚СЂР°РЅРёС†Сѓ Р·Р°РєСЂС‹РІР°СЋС‚ РёР»Рё РѕР±РЅРѕРІР»СЏСЋС‚
+async function releaseSimli(){
+  try { if (simli) { simliReady = false; await simli.stop(); } } catch(e) {}
+  simli = null;
+}
+window.addEventListener('pagehide', releaseSimli);
+window.addEventListener('beforeunload', releaseSimli);
+
+async function feedSimli(url){
+  const buf = new Uint8Array(await (await fetch(url, {cache:'no-store'})).arrayBuffer());
+  const CH = 6000;
+  for (let i = 0; i < buf.length; i += CH) {
+    simli.sendAudioData(buf.subarray(i, i + CH));
+    await new Promise(r => setTimeout(r, 4));
+  }
+  setSpeaking(true);
+}
+
+// в”Ђв”Ђ СЂРµР¶РёРј С„РѕС‚Рѕ: РѕР±С‹С‡РЅРѕРµ РІРѕСЃРїСЂРѕРёР·РІРµРґРµРЅРёРµ в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+async function playNext(){
+  if (playing) return;
+  if (!queue.length){ setSpeaking(false); return; }
+  playing = true; setSpeaking(true);
+  const url = queue.shift();
+  try {
+    const buf = await (await fetch(url, {cache:'no-store'})).arrayBuffer();
+    const audio = await ensureAudio().decodeAudioData(buf);
+    const src = ctx.createBufferSource();
+    src.buffer = audio; src.connect(analyser); current = src;
+    src.onended = () => { current = null; playing = false; if (queue.length) playNext(); else setSpeaking(false); };
+    src.start();
+  } catch (e) { console.error('audio', e); playing = false; setSpeaking(false); setTimeout(playNext, 50); }
+}
+
+function stopAll(){
+  queue = [];
+  if (current) { try { current.stop(); } catch(e){} current = null; }
+  if (simliReady) { try { simli.ClearBuffer(); } catch(e){} }
+  playing = false; setSpeaking(false);
+}
+
+function b64bytes(b64){
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i=0;i<bin.length;i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function connect(){
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.onmessage = async (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.type === 'hello' || m.type === 'state'){
+      const s = m.state || m;
+      if (!clean && !simliReady) badge.innerHTML = `<b>${s.voice}</b> В· ${s.renderer} В· ${s.status}`;
+      if (s.status === 'error') badge.textContent = 'ошибка: ' + s.error;
+      if (s.photo_url && face.dataset.src !== s.photo_url) { face.dataset.src = s.photo_url; face.src = s.photo_url + '?t=' + Date.now(); }
+    } else if (m.type === 'utterance_start') {
+      setSpeaking(true);
+    } else if (m.type === 'pcm') {
+      // СЃС‚СЂРёРјРёРЅРі: РѕС‚РґР°С‘Рј С‡Р°РЅРє РІ Simli СЃСЂР°Р·Сѓ, РЅРµ РґРѕР¶РёРґР°СЏСЃСЊ РєРѕРЅС†Р° С„СЂР°Р·С‹
+      if (simliReady) {
+        try {
+          const bytes = b64bytes(m.data);
+          simli.sendAudioData(bytes);
+          if (!window.__firstPcm) { window.__firstPcm = true; report('pcm', 'first chunk ' + bytes.length + ' byte'); }
+        } catch(e){ report('pcm.send', String(e && (e.stack || e.message) || e)); simliReady=false; try{simli=null}catch(_){}; try{face.style.display='';video.style.opacity='0'}catch(_){} }
+      } else if (!window.__noSimli) { window.__noSimli = true; report('pcm', 'ignored: simli not ready'); }
+    } else if (m.type === 'utterance_end') {
+      if (!simliReady) { queue.push(m.audio); playNext(); }
+    } else if (m.type === 'utterance') {
+      if (simliReady) { await feedSimli(m.pcm); }
+      else { queue.push(m.audio); playNext(); }
+    } else if (m.type === 'stop') {
+      stopAll();
+    } else if (m.type === 'turn_end') {
+      if (!simliReady && !playing && !queue.length) setSpeaking(false);
+    } else if (m.type === 'error') {
+      badge.textContent = 'ошибка: ' + m.message;
+    }
+  };
+  ws.onclose = () => setTimeout(connect, 1000);
+}
+connect();
+initSimli();
+</script>
+</body>
+</html>
+

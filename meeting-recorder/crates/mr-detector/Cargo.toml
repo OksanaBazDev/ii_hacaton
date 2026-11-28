@@ -1,0 +1,11 @@
+[package]
+name = "mr-detector"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mr-config.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+mr-config.workspace = true

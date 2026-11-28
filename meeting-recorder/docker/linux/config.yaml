@@ -1,0 +1,79 @@
+# Конфигурация recorder для Linux-контейнера (docker/compose.linux.yml).
+# Отличия от config.yaml Windows:
+#   * пути абсолютные (/data — общий том, один и тот же путь в recorder и worker);
+#   * api.host = 0.0.0.0 (порт публикуется на хост), api.external_worker = true (worker — отдельный контейнер);
+#   * detection выключен: WASAPI/микрофонных сессий на Linux нет, запись делает бот через ingest;
+#   * DPAPI/куки не используются: вход в Dion — гостем по коду (env MR_GUEST_CODE), см. docker/README.md.
+version: 1
+storage:
+  meetings_dir: /data/meetings
+  models_dir: /data/models
+  templates_dir: /data/templates
+  logs_dir: /data/logs
+  keep_audio: false
+audio:
+  sample_rate: 16000
+  sample_format: pcm_s16le
+  channels: 1
+  chunk_duration_sec: 30
+  chunk_overlap_sec: 0
+  vad:
+    enabled: true
+    min_speech_ms: 300
+    max_silence_ms: 800
+  devices:
+    microphone_id: null
+    loopback_id: null
+  capture_backend: wasapi
+  system_application_processes: null
+  defer_finalize_on_stop: true
+  write_mixed_wav: true
+detection:
+  enabled: false
+  mic_active_threshold_sec: 5
+  system_audio_check: false
+  system_audio_threshold_sec: 5
+  auto_start: false
+  auto_start_delay_sec: 5
+  overlay_snooze_until_process_end: true
+stt:
+  enabled: true
+  live_transcribe_enabled: false
+  max_queue_depth: 64
+  engine: gigaam
+  model_variant: gigaam-v3-e2e-rnnt
+  language_primary: ru
+  language_secondary: en
+  download_on_first_run: true
+llm:
+  # LLM/summary выключены по умолчанию: без ключа meeting.md пишется из транскрипта.
+  # Включать на сервере через PUT /config (api_key в env/секрет хранилища, не в этом файле).
+  enabled: false
+  base_url: https://api.openai.com/v1
+  api_key: ''
+  model: gpt-4o-mini
+  proxy_url: null
+  tls:
+    ca_cert_path: null
+    use_system_certs: true
+    insecure_skip_verify: false
+  streaming: true
+  max_tokens: 4096
+  temperature: 0.3
+  timeout_sec: 120
+summary:
+  auto_after_transcribe: false
+  language: ru
+  default_template: default
+consent:
+  enabled: false
+  copy_to_clipboard_text: Я записываю и транскрибирую эту встречу для личных заметок.
+api:
+  host: 0.0.0.0
+  port: 17340
+  open_worker_port: 17341
+  external_worker: true
+obsidian:
+  vault_subfolder: ''
+service:
+  run_without_tray: true

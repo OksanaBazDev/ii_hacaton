@@ -1,0 +1,47 @@
+name: meeting-recorder
+
+# Стек meeting-recorder (docker compose -f docker/compose.yml или из папки docker/): в контейнере — только расшифровка (python-worker: GigaAM STT + LLM-summary).
+# Запись (recorder: приём звука из вкладок по WS, бот-демон с headless Chrome) — нативно на хосте,
+# почему — см. README.md. Recorder переключается на этот воркер ключом api.external_worker: true.
+
+services:
+  worker:
+    container_name: mr-worker
+    restart: unless-stopped
+    build:
+      context: ../python-worker
+      dockerfile_inline: |
+        FROM python:3.12-slim
+        ENV PYTHONDONTWRITEBYTECODE=1 \
+            PYTHONUNBUFFERED=1
+        WORKDIR /app
+        COPY requirements.txt ./
+        RUN pip install --no-cache-dir -r requirements.txt
+        COPY meeting_recorder ./meeting_recorder
+        EXPOSE 17341
+        # main.py слушает 127.0.0.1; внутри контейнера нужен 0.0.0.0
+        CMD ["python", "-m", "uvicorn", "meeting_recorder.main:app", "--host", "0.0.0.0", "--port", "17341"]
+    ports:
+      # только loopback; recorder ходит на 127.0.0.1:<api.open_worker_port>
+      - "127.0.0.1:${WORKER_PORT:-17341}:17341"
+    environment:
+      MEETING_RECORDER_MODELS_DIR: /data/models
+      MEETING_RECORDER_TEMPLATES_DIR: /data/templates
+      # recorder шлёт meeting_dir путём хоста (C:\...\data\meetings\...) — переводим в путь контейнера
+      MR_PATH_MAP: "${MR_HOST_DATA:?задай в docker/.env}=/data"
+    volumes:
+      # встречи, модели, шаблоны — на диске проекта; воркер пишет транскрипт прямо в папку встречи
+      - ../data:/data
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 4g
+        reservations:
+          memory: 1g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:17341/health').status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s

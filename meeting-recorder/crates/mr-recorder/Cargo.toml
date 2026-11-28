@@ -1,0 +1,15 @@
+[package]
+name = "mr-recorder"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mr-config.workspace = true
+serde_json.workspace = true
+mr-storage.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+mr-config.workspace = true
+tempfile = "3.14"

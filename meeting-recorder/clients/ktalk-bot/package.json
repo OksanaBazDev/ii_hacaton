@@ -1,0 +1,12 @@
+{
+  "name": "ktalk-bot",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Headless-бот Контур.Толк: Chrome + CDP-инъекция захвата (tools/ktalk/cdp-core.mjs), заходит на встречу, молчит (Модель 2). Без внешних зависимостей.",
+  "bin": { "ktalk-bot": "bot.js" },
+  "scripts": {
+    "login": "node bot.js --login",
+    "join": "node bot.js"
+  }
+}

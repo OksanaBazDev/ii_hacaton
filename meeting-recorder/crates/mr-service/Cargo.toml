@@ -1,0 +1,24 @@
+[package]
+name = "mr-service"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "meeting-recorder-service"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+mr-api.workspace = true
+mr-audio.workspace = true
+mr-config.workspace = true
+mr-core.workspace = true
+mr-detector.workspace = true
+mr-ipc.workspace = true
+reqwest = { workspace = true, features = ["blocking", "json"] }
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+mr-api.workspace = true

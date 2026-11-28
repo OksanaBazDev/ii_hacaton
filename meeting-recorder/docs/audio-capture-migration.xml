@@ -1,0 +1,265 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  GRACE migration plan: M-AUDIO → PortAudio/sounddevice stack (windows-audio-capture-kit).
+  Источник истины по победителям: C:\Users\IKotelnikov\Desktop\Projects\audio-catch-test\windows-audio-capture-kit
+  Сверка с probes: audio-catch-test/docs/capture-winners.md, verification-report.md
+  Версия: 1.0.1 | Дата: 2026-05-20
+  Статусы шагов: canonical source = docs/development-plan.xml Phase-AM (done).
+  Не заменяет development-plan.xml v1.1 — дополняет Phase-AM «Audio capture migration».
+-->
+<AudioCaptureMigration status="superseded" superseded-by="docs/core-rework-plan.xml" VERSION="1.0.0" grace-index="docs/grace-index.xml">
+  <canonical-kit>C:\Users\IKotelnikov\Desktop\Projects\audio-catch-test\windows-audio-capture-kit</canonical-kit>
+  <canonical-probes>audio-catch-test/docs/capture-winners.md</canonical-probes>
+  <meeting-recorder-module>M-AUDIO</meeting-recorder-module>
+
+  <ExecutiveSummary>
+    На целевой машине (Realtek SST, проводные наушники, Edge/звонки) **прямой WASAPI loopback** (wasapi-rs, cpal, NAudio) стабильно даёт **HRESULT 0x80070057** и/или **нулевой PCM** в application loopback.
+    **Рабочий путь** — **PortAudio через sounddevice**: виртуальные loopback-input («output with SST», «2nd output» для наушников) и peak-scan микрофона («Набор микрофонов 2 ()» и аналоги).
+    Миграция meeting-recorder: сделать этот путь **production default**, сохранив публичный контракт `LiveCapture` → `ingest(mic_pcm, system_pcm)` и формат **16 kHz mono** для `mr-recorder`.
+  </ExecutiveSummary>
+
+  <GapAnalysis>
+    <row area="System capture API" current="wasapi-rs loopback + application_loopback fallback" kit="sounddevice + loopback_candidate_indices + ranked peak" verdict="REPLACE primary"/>
+    <row area="Mic capture API" current="wasapi-rs / cpal на Intel default (EINVAL)" kit="sounddevice peak-scan, виртуальный endpoint звонка" verdict="REPLACE primary"/>
+    <row area="Device selection" current="loopback_id / microphone_id по имени WASAPI" kit="Windows default output/input + Realtek 2nd/primary + stem match" verdict="PORT logic"/>
+    <row area="Recording pattern" current="continuous WASAPI event thread" kit="sd.rec chunks ≤4 s + release stream" verdict="ADOPT"/>
+    <row area="Sample format at capture" current="16 kHz mono in wasapi thread" kit="48 kHz stereo PCM16 native" verdict="RESAMPLE in Rust bridge"/>
+    <row area="Silent fallback" current="BLOCK_RECORDING_MIC_ONLY (no mirror)" kit="ranked try until peak&gt;1e-4" verdict="ALIGN"/>
+    <row area="Python in product" current="STT worker only" kit="capture scripts" verdict="ADD capture-helper subprocess in portable"/>
+    <row area="tech_task.md §2.1" current="Rust WASAPI capture" kit="PortAudio proven" verdict="UPDATE requirements + technology (AM-001)"/>
+  </GapAnalysis>
+
+  <TargetArchitecture>
+    <diagram-mermaid>
+flowchart TB
+  subgraph rust [Rust meeting-recorder]
+    CORE[M-CORE SessionCapture]
+    AUDIO[M-AUDIO LiveCapture facade]
+    BRIDGE[M-AUDIO bridge]
+    REC[M-RECORDER chunks]
+    CFG[M-CONFIG AudioConfig]
+  end
+  subgraph helper [Portable capture helper]
+    PICK[device_pick.py]
+    SYS[capture_system.py]
+    MIC[capture_mic.py]
+    SD[sounddevice PortAudio]
+  end
+  CORE --> AUDIO
+  AUDIO --> BRIDGE
+  BRIDGE -->|spawn JSON IPC| SYS
+  BRIDGE -->|spawn JSON IPC| MIC
+  SYS --> PICK
+  MIC --> PICK
+  PICK --> SD
+  BRIDGE -->|i16 16k mono frames| REC
+  CFG --> BRIDGE
+    </diagram-mermaid>
+    <principles>
+      <p>Единая точка входа остаётся `mr_audio::LiveCapture::start` — без изменений для M-CORE / M-DETECTOR.</p>
+      <p>Новый backend `capture_backend: portaudio-kit` (default на Windows).</p>
+      <p>Логика автодетекта **копируется** из kit (`device_pick.py`), не переизобретается в Rust до отдельного gate.</p>
+      <p>Legacy `wasapi-canonical` → feature `wasapi-legacy`, только диагностика / MR_CAPTURE_BACKEND=wasapi-legacy.</p>
+      <p>Запись system/mic **параллельно** двумя short-lived worker calls или одним orchestrator script `capture_dual.py` (см. AM-203).</p>
+    </principles>
+  </TargetArchitecture>
+
+  <ModuleDesign>
+    <!-- Публичный модуль остаётся M-AUDIO; внутреннее разбиение -->
+    <M-AUDIO-PORT NAME="PortAudioCapture" TYPE="CORE_LOGIC" PARENT="M-AUDIO">
+      <purpose>Фасад LiveCapture: ingest 100 ms frames, peak RMS для детектора.</purpose>
+      <path>crates/mr-audio/src/portaudio_kit.rs (новый)</path>
+      <depends>M-CONFIG, M-AUDIO-HELPER</depends>
+    </M-AUDIO-PORT>
+    <M-AUDIO-HELPER NAME="CaptureHelper" TYPE="SCRIPT" PARENT="M-AUDIO">
+      <purpose>Вендорная копия windows-audio-capture-kit/capture + venv в portable.</purpose>
+      <path>portable/capture-helper/ (или python-worker/capture/)</path>
+      <depends>sounddevice, numpy (venv portable)</depends>
+    </M-AUDIO-HELPER>
+    <M-AUDIO-LEGACY NAME="WasapiLegacyCapture" TYPE="CORE_LOGIC" PARENT="M-AUDIO">
+      <purpose>Старый wasapi_capture.rs — только MR_CAPTURE_BACKEND=wasapi-legacy.</purpose>
+      <path>crates/mr-audio/src/wasapi_capture.rs</path>
+      <status>freeze — не развивать</status>
+    </M-AUDIO-LEGACY>
+  </ModuleDesign>
+
+  <ConfigChanges>
+    <field name="audio.capture_backend" default="portaudio-kit" values="portaudio-kit | wasapi-legacy | mock"/>
+    <field name="audio.capture_chunk_secs" default="4" reason="PortAudio loopback stability (kit)"/>
+    <field name="audio.capture_probe_secs" default="0.8" reason="mic peak-scan (kit)"/>
+    <field name="audio.capture_native_rate" default="0" reason="0 = device default (typically 48000)"/>
+    <field name="audio.devices.loopback_id" deprecated="true" note="Заменяется автодетектом; оставить для override hint only"/>
+    <field name="audio.devices.microphone_id" deprecated="true" note="Peak-scan; optional hint"/>
+    <field name="audio.capture_helper_python" default="auto" note="путь к venv python в portable"/>
+  </ConfigChanges>
+
+  <ProblemsAndSolutions from="kit README + capture-winners">
+    <item id="P1" symptom="system.wav тишина или щелчки" cause="loopback колонок при звуке в наушниках" solution="prefer 2nd output when default output is headphones; ranked candidates"/>
+    <item id="P2" symptom="длинный sd.rec тишина" cause="PortAudio loopback bug" solution="record_input chunk_secs=4"/>
+    <item id="P3" symptom="mic пустой" cause="default mic ≠ endpoint звонка" solution="pick_microphone_device peak-scan"/>
+    <item id="P4" symptom="Jabra default — нет system" cause="нет loopback на гарнитуре" solution="document + UI warning; optional future Jabra/ffmpeg probe (out of scope AM-1)"/>
+    <item id="P5" symptom="WASAPI EINVAL everywhere" cause="Realtek SST vs raw IAudioClient" solution="do not use wasapi-rs as primary on this class of devices"/>
+  </ProblemsAndSolutions>
+
+  <Phases>
+    <Phase-AM-0 id="Phase-AM-0" name="GRACE artifacts &amp; contract" gate="Gate-AM-0">
+      <step id="AM-001" module="docs" status="pending"
+        write-scope="requirements.xml FR-002/FR-001, technology.xml deps, tech_task §2.1, AGENTS.md critical path note"
+        verify="grace lint or manual review: capture_backend documented">
+        Зафиксировать смену стека захвата: PortAudio-kit primary, WASAPI legacy.
+      </step>
+      <step id="AM-002" module="docs" status="pending"
+        write-scope="knowledge-graph.xml: M-AUDIO purpose, new fn-*, CrossLink M-AUDIO-HELPER"
+        verify="grep M-AUDIO portaudio in knowledge-graph.xml">
+        Обновить граф и аннотации публичного API.
+      </step>
+      <step id="AM-003" module="docs" status="pending"
+        write-scope="verification-plan.xml: V-M-AUDIO-PORTAUDIO, StepVerification AM-*, Gate-AM-0"
+        verify="grep V-M-AUDIO-PORTAUDIO verification-plan.xml">
+        Сценарии: peak&gt;-30dBFS system+mic; markers BLOCK_PORTAUDIO_*; forbidden BLOCK_WASAPI_SYSTEM_MIRROR.
+      </step>
+      <step id="AM-004" module="docs" status="pending"
+        write-scope="grace-index.xml Phase-AM steps; docs/audio-loopback-windows.md rewrite"
+        verify="docs/audio-loopback-windows.md references kit">
+        Crosswalk UC-001/003/004 → AM steps.
+      </step>
+    </Phase-AM-0>
+
+    <Phase-AM-1 id="Phase-AM-1" name="Vendor kit into repo" gate="Gate-AM-1">
+      <step id="AM-101" module="M-AUDIO-HELPER" status="pending"
+        write-scope="vendor copy: capture/device_pick.py, capture_system.py, capture_mic.py, requirements.txt; LICENSE note"
+        verify="Test-Path portable/capture-helper/capture/device_pick.py">
+        Вендоринг kit (subtree или scripts/vendor-sync-audio-kit.ps1), без .venv в git.
+      </step>
+      <step id="AM-102" module="M-AUDIO-HELPER" status="pending"
+        write-scope="capture/capture_dual.py — JSON stdout: mic/system paths, meta, peaks; один вызов из Rust"
+        verify="python capture/capture_dual.py --duration 5 --out-dir target/test-am102">
+        Оркестратор dual capture для одного subprocess на сессию записи.
+      </step>
+      <step id="AM-103" module="scripts" status="pending"
+        write-scope="scripts/install-capture-helper.ps1; package-portable.ps1 installs venv + capture-helper"
+        verify="dist/MeetingRecorder-portable/capture-helper/.venv/Scripts/python.exe -c import sounddevice">
+        Portable venv рядом с python-worker.
+      </step>
+    </Phase-AM-1>
+
+    <Phase-AM-2 id="Phase-AM-2" name="Rust bridge" gate="Gate-AM-2">
+      <step id="AM-201" module="M-AUDIO" status="pending"
+        write-scope="crates/mr-audio/src/portaudio_kit.rs MODULE_CONTRACT; capture_backend portaudio-kit branch in live.rs"
+        verify="cargo build -p mr-audio">
+        MODULE_CONTRACT + выбор backend.
+      </step>
+      <step id="AM-202" module="M-AUDIO" status="pending"
+        write-scope="portaudio_kit.rs: spawn capture_dual, parse JSON, read WAV, resample stereo→mono 48k→16k"
+        verify="cargo test -p mr-audio --test portaudio_bridge_test">
+        Мост subprocess → PCM ring для ingest.
+      </step>
+      <step id="AM-203" module="M-AUDIO" status="pending"
+        write-scope="LiveCapture: фоновый поток читает WAV tail / pipe PCM chunks каждые 100ms; stop kills subprocess"
+        verify="cargo run --release -p mr-audio --example capture_record -- --secs 10">
+        Интеграция с существующим ingest 100 ms (как сейчас WASAPI).
+      </step>
+      <step id="AM-204" module="M-AUDIO" status="pending"
+        write-scope="preflight_loopback/preflight_mic → вызов helper --probe-only 2s; UI checklist RU"
+        verify="cargo run --release -p mr-audio --example canonical_audio_check">
+        Preflight = тот же стек, что запись.
+      </step>
+      <step id="AM-205" module="M-CONFIG" status="pending"
+        write-scope="AudioConfig.capture_backend default portaudio-kit; config.yaml.example"
+        verify="cargo test -p mr-config">
+        Конфиг и defaults.
+      </step>
+    </Phase-AM-2>
+
+    <Phase-AM-3 id="Phase-AM-3" name="Product integration" gate="Gate-AM-3">
+      <step id="AM-301" module="M-CORE" status="pending"
+        write-scope="SessionCapture: без изменений контракта; smoke record/start"
+        verify="cargo test -p mr-core capture">
+        E2E ingest path.
+      </step>
+      <step id="AM-302" module="M-UI" status="pending"
+        write-scope="settings audio: backend select; device list from helper list_devices; RU copy про default Windows devices"
+        verify="tests/e2e/settings-storage-audio.spec.ts">
+        UI: убрать обязательный loopback_id; подсказка «звук в default output».
+      </step>
+      <step id="AM-303" module="M-DETECTOR" status="pending"
+        write-scope="mic_signal_active / system RMS с portaudio peaks"
+        verify="manual: detector overlay при музыке в Edge">
+        Детектор на реальных peak.
+      </step>
+      <step id="AM-304" module="scripts" status="pending"
+        write-scope="scripts/audio-smoke-matrix.ps1 → вызывает capture_dual + analyze; gate peak≥0.01"
+        verify="powershell -File scripts/audio-smoke-matrix.ps1">
+        Заменить matrix WASAPI-only probes.
+      </step>
+      <step id="AM-305" module="M-AUDIO" status="pending"
+        write-scope="examples: loopback_matrix, app_loopback_probe → moved to examples/legacy-wasapi/"
+        verify="cargo build -p mr-audio --examples">
+        Legacy probes не в smoke gate.
+      </step>
+    </Phase-AM-3>
+
+    <Phase-AM-4 id="Phase-AM-4" name="Legacy &amp; cleanup" gate="Gate-AM-4">
+      <step id="AM-401" module="M-AUDIO-LEGACY" status="pending"
+        write-scope="wasapi-canonical behind wasapi-legacy; log BLOCK_LEGACY_WASAPI_BACKEND"
+        verify="MR_CAPTURE_BACKEND=wasapi-legacy cargo run --example capture_record">
+        Сохранить для регрессии, не default.
+      </step>
+      <step id="AM-402" module="M-AUDIO" status="pending"
+        write-scope="Remove or gate application_loopback from default path; document NOT_SUPPORTED"
+        verify="grep BLOCK_APP_LOOPBACK default path — only legacy">
+        Убрать ложный «успех» init с нулевым PCM из preflight.
+      </step>
+      <step id="AM-403" module="docs" status="pending"
+        write-scope="docs/research-brief-audio-capture.md, deep-research-report cross-link to kit winners"
+        verify="human review">
+        Закрыть исследовательский трек; single source of truth = kit + AM plan.
+      </step>
+    </Phase-AM-4>
+  </Phases>
+
+  <Verification id="VF-AM-001">
+    <scenario id="S1" kind="success">Edge/YouTube на default output (наушники): system peak &gt; 0.01, mic при речи peak &gt; 0.01</scenario>
+    <scenario id="S2" kind="success">Markers: BLOCK_PORTAUDIO_LOOPBACK_OK, BLOCK_PORTAUDIO_MIC_OK, BLOCK_DUAL_TRACK</scenario>
+    <scenario id="S3" kind="failure">Forbidden: BLOCK_WASAPI_SYSTEM_MIRROR, silent preflight pass with zero PCM</scenario>
+    <scenario id="S4" kind="success">finalize → audio/mic.wav и audio/system.wav MD5 differ when only remote audio</scenario>
+    <commands>
+      <cmd>powershell -File scripts/audio-smoke-matrix.ps1</cmd>
+      <cmd>cargo run --release -p mr-audio --example capture_record -- --secs 15</cmd>
+      <cmd>dist/MeetingRecorder-portable/meeting-recorder.exe + privacy mic</cmd>
+    </commands>
+    <thresholds peak_gate="0.01" peak_dbfs_gate="-30"/>
+  </Verification>
+
+  <LogMarkers required="production and tests">
+    <marker>[Audio][portaudioKit][BLOCK_PORTAUDIO_SPAWN] helper started</marker>
+    <marker>[Audio][portaudioKit][BLOCK_PORTAUDIO_LOOPBACK_OK] ranked device peak ok</marker>
+    <marker>[Audio][portaudioKit][BLOCK_PORTAUDIO_MIC_OK] peak-scan ok</marker>
+    <marker>[Audio][portaudioKit][BLOCK_PORTAUDIO_SILENT] ranked all candidates silent</marker>
+    <marker>[Audio][portaudioKit][BLOCK_PORTAUDIO_CHUNK] chunk recorded</marker>
+    <marker>[Audio][preflight][BLOCK_PREFLIGHT_PORTAUDIO_OK]</marker>
+    <marker>[CaptureStream] MIC_WASAPI_PA_MATCH</marker>
+    <marker>[CaptureStream] MIC_HINT_MATCH</marker>
+    <marker>[CaptureStream] STREAM_FALLBACK</marker>
+    <marker>[CaptureStream] STREAM_POLL</marker>
+    <forbidden>[Audio][captureLoop][BLOCK_WASAPI_SYSTEM_MIRROR]</forbidden>
+  </LogMarkers>
+
+  <Rollback>
+    <switch>MR_CAPTURE_BACKEND=wasapi-legacy</switch>
+    <switch>MR_AUDIO_MOCK=1</switch>
+    <note>Не возвращать mirror mic→system при откате.</note>
+  </Rollback>
+
+  <OutOfScope>
+    <item>Jabra-only default output — отдельный spike (ffmpeg/wasapi per-device), после AM gate на Realtek+headphones</item>
+    <item>Чистый Rust PortAudio binding без Python — Phase AM-5 optional, если subprocess latency неприемлем</item>
+    <item>Playback API — не в scope продукта</item>
+  </OutOfScope>
+
+  <ExecutionOrder>
+    <critical-path>AM-001 → AM-101 → AM-102 → AM-201 → AM-203 → AM-204 → AM-304 → AM-301 → Gate-AM-3</critical-path>
+    <parallel>AM-002, AM-003, AM-103 после AM-101; AM-302 после AM-205</parallel>
+    <estimate>5–8 atomic steps × 1 agent session; Gate-AM-2 обязателен перед UI</estimate>
+  </ExecutionOrder>
+</AudioCaptureMigration>

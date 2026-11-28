@@ -1,0 +1,722 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VerificationPlan VERSION="1.1.0" grace-index="docs/grace-index.xml" development-plan="docs/development-plan.xml">
+  <GlobalPolicy>
+    <log-format>[Module][function][BLOCK_NAME] message</log-format>
+    <strict-ldd-format>[CLASSIFIER][IMP:1-10][FUNCTION][BLOCK][OPERATION] Description [STATUS]</strict-ldd-format>
+    <strict-ldd-when>M-RECORDER, M-DETECTOR, M-PY-WORKER на start/stop/transcribe/summarize</strict-ldd-when>
+    <deterministic-first>true</deterministic-first>
+    <module-level-focus>cargo test / pytest с mocks</module-level-focus>
+    <wave-level-focus>API + IPC integration</wave-level-focus>
+    <phase-level-focus>playwright smoke + tech_task.md §21</phase-level-focus>
+    <autonomy-gate>Шаг P*-*** закрыт только если verify из development-plan зелёный и markers из V-M-* / VF-* соблюдены</autonomy-gate>
+    <step-gate-policy>52 атомарных шага; phase gate = все steps фазы done; см. Gate-Phase-*</step-gate-policy>
+    <redaction>Тесты не assert'ят api_key в логах; fixture wav &lt; 5 сек</redaction>
+  </GlobalPolicy>
+
+  <CriticalFlows>
+    <VF-001 NAME="EndToEndRecordTranscribe" USE_CASES="UC-001,UC-004" DATA_FLOW="DF-RECORD,DF-TRANSCRIBE" PRIORITY="high">
+      <proving-steps>P2-208,P3-307,P5-509</proving-steps>
+      <scenario>Ручной start → 30s synthetic mic → stop → meeting.md с Transcript.</scenario>
+      <expected-outcome>status=ready; файлы audio/mic.wav и chunks существуют.</expected-outcome>
+      <required-signals>
+        <log-marker>[Recorder][finalize][BLOCK_FINALIZE]</log-marker>
+        <log-marker>[PyWorker][mergeTranscript][BLOCK_MERGE]</log-marker>
+        <trace-sequence>BLOCK_START → BLOCK_CHUNK_WRITE → BLOCK_FINALIZE → BLOCK_MERGE</trace-sequence>
+      </required-signals>
+    </VF-001>
+
+    <VF-002 NAME="DetectionOverlayAutoStart" USE_CASES="UC-002" DATA_FLOW="DF-DETECT" PRIORITY="high">
+      <proving-steps>P4-409,P4-412</proving-steps>
+      <scenario>Mock mic session 5s + auto_start → запись без клика.</scenario>
+      <expected-outcome>detection.trigger=auto; status=recording.</expected-outcome>
+      <required-signals>
+        <log-marker>[Detector][poll][BLOCK_MIC_THRESHOLD_MET]</log-marker>
+        <log-marker>[Detector][scheduleAutoStart][BLOCK_AUTO_START_SCHEDULED]</log-marker>
+        <forbidden-marker>[Detector][poll][BLOCK_SNOOZE]</forbidden-marker>
+      </required-signals>
+    </VF-002>
+
+    <VF-003 NAME="PauseResume" USE_CASES="UC-003" DATA_FLOW="DF-RECORD" PRIORITY="high">
+      <proving-steps>P2-207</proving-steps>
+      <scenario>Pause 2s → Resume → chunk index не растёт на паузе.</scenario>
+      <expected-outcome>paused_total_sec &gt; 0.</expected-outcome>
+      <required-signals>
+        <log-marker>[Recorder][pause][BLOCK_PAUSE]</log-marker>
+        <log-marker>[Recorder][resume][BLOCK_RESUME]</log-marker>
+      </required-signals>
+    </VF-003>
+
+    <VF-004 NAME="ApiConflictDoubleStart" USE_CASES="UC-006" DATA_FLOW="DF-API" PRIORITY="medium">
+      <proving-steps>P2-211,P4-402</proving-steps>
+      <scenario>POST /record/start дважды → 409 + active_meeting_id.</scenario>
+      <expected-outcome>Вторая запись не создана.</expected-outcome>
+      <required-signals>
+        <log-marker>[Core][startRecording][BLOCK_REJECT_CONFLICT]</log-marker>
+      </required-signals>
+    </VF-004>
+
+    <VF-005 NAME="ResummarizeWithoutTranscriptChange" USE_CASES="UC-008" DATA_FLOW="DF-SUMMARIZE" PRIORITY="medium">
+      <proving-steps>P5-503,P5-504</proving-steps>
+      <scenario>re-summarize → hash transcript section unchanged.</scenario>
+      <expected-outcome>summary section updated; transcript bytes equal.</expected-outcome>
+      <required-signals>
+        <log-marker>[PyWorker][summarize][BLOCK_SUMMARIZE]</log-marker>
+        <forbidden-marker>[PyWorker][retranscribeMeeting][BLOCK_TRANSCRIBE_CHUNK]</forbidden-marker>
+      </required-signals>
+    </VF-005>
+
+    <VF-006 NAME="RecoveryIncomplete" USE_CASES="UC-010" DATA_FLOW="DF-RECOVERY" PRIORITY="medium">
+      <proving-steps>P4-418</proving-steps>
+      <scenario>Crash с status=recording → restart → offer recovery.</scenario>
+      <expected-outcome>chunks финализированы или error с понятным кодом.</expected-outcome>
+      <required-signals>
+        <log-marker>[Recovery][scanIncomplete][BLOCK_OFFER_RECOVERY]</log-marker>
+      </required-signals>
+    </VF-006>
+  </CriticalFlows>
+
+  <ModuleVerification>
+    <V-M-CONFIG MODULE="M-CONFIG" PRIORITY="high">
+      <implementation-steps>P0-002,P1-101,P1-102,P1-103</implementation-steps>
+      <test-files>
+        <file>crates/mr-config/tests/config_test.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p mr-config</check-1>
+        <check-2>cargo test -p mr-config -- config_types home_override logging_smoke</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">Загрузка валидного config.yaml.</scenario-1>
+        <scenario-2 kind="failure">Невалидный yaml → CONFIG_INVALID marker.</scenario-2>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Config][loadConfig][BLOCK_LOAD_FILE]</marker-1>
+        <marker-2>[Config][loadConfig][BLOCK_VALIDATE_FAIL]</marker-2>
+      </required-log-markers>
+    </V-M-CONFIG>
+
+    <V-M-STORAGE MODULE="M-STORAGE" PRIORITY="high">
+      <implementation-steps>P1-104,P1-105,P1-106,P1-107</implementation-steps>
+      <test-files>
+        <file>crates/mr-storage/tests/storage_test.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p mr-storage</check-1>
+        <check-2>cargo test -p mr-storage -- meeting_json create_meeting update_status index</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">createMeeting + updateStatus + index entry.</scenario-1>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Storage][createMeeting][BLOCK_CREATE_MEETING]</marker-1>
+        <marker-2>[Storage][updateStatus][BLOCK_UPDATE_STATUS]</marker-2>
+      </required-log-markers>
+    </V-M-STORAGE>
+
+    <V-M-AUDIO MODULE="M-AUDIO" PRIORITY="high">
+      <implementation-steps>P2-201,P2-202,P2-203</implementation-steps>
+      <test-files>
+        <file>crates/mr-audio/tests/audio_mock_test.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p mr-audio</check-1>
+        <check-2>cargo test -p mr-audio -- list_devices loopback</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">Mock device returns 16kHz frames.</scenario-1>
+        <scenario-2 kind="failure">DEVICE_OPEN_FAILED branch logged.</scenario-2>
+        <scenario-3 kind="success">wasapi-canonical: BLOCK_LOOPBACK_INIT_OK and BLOCK_WASAPI_DUAL_TRACK on successful loopback.</scenario-3>
+        <scenario-4 kind="failure">Preflight: BLOCK_PREFLIGHT_LOOPBACK_FAIL when loopback cannot open; start blocked.</scenario-4>
+        <scenario-4b kind="success">Desktop EINVAL: BLOCK_PREFLIGHT_APP_LOOPBACK_INIT_OK and capture BLOCK_APP_LOOPBACK_OK when application loopback opens.</scenario-4b>
+        <scenario-5 kind="failure">Recording without loopback: BLOCK_RECORDING_MIC_ONLY; forbidden BLOCK_WASAPI_SYSTEM_MIRROR.</scenario-5>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Audio][openDevices][BLOCK_OPEN_MIC]</marker-1>
+        <marker-2>[Audio][openDevices][BLOCK_DEVICE_FAIL]</marker-2>
+        <marker-3>[Audio][preflight][BLOCK_PREFLIGHT_LOOPBACK_OK]</marker-3>
+        <marker-3b>[Audio][preflight][BLOCK_PREFLIGHT_APP_LOOPBACK_INIT_OK]</marker-3b>
+        <marker-3c>[Audio][captureLoop][BLOCK_APP_LOOPBACK_OK]</marker-3c>
+        <marker-4>[Audio][buildStream][BLOCK_LOOPBACK_INIT_OK]</marker-4>
+      </required-log-markers>
+      <forbidden-log-markers>
+        <marker-1>[Audio][captureLoop][BLOCK_WASAPI_SYSTEM_MIRROR]</marker-1>
+      </forbidden-log-markers>
+    </V-M-AUDIO>
+
+    <V-M-AUDIO-PORTAUDIO MODULE="M-AUDIO" PRIORITY="high">
+      <implementation-steps>AM-201,AM-203,AM-204,AM-304</implementation-steps>
+      <module-checks>
+        <check-1>scripts/install-capture-helper.ps1</check-1>
+        <check-2>cargo build -p mr-audio</check-2>
+        <check-3>cargo run -p mr-audio --example canonical_audio_check</check-3>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">portaudio-kit: music in default output → system peak ≥ 0.01.</scenario-1>
+        <scenario-2 kind="success">Mic speech → BLOCK_PORTAUDIO_MIC_OK.</scenario-2>
+        <scenario-3 kind="failure">Forbidden BLOCK_WASAPI_SYSTEM_MIRROR.</scenario-3>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Audio][portaudioKit][BLOCK_PORTAUDIO_SPAWN]</marker-1>
+        <marker-2>[Audio][portaudioKit][BLOCK_PORTAUDIO_LOOPBACK_OK]</marker-2>
+        <marker-3>[Audio][portaudioKit][BLOCK_PORTAUDIO_MIC_OK]</marker-3>
+        <marker-4>[Audio][preflight][BLOCK_PREFLIGHT_PORTAUDIO_OK]</marker-4>
+        <marker-5>[Audio][portaudioKit][BLOCK_PORTAUDIO_DUAL_TRACK]</marker-5>
+      </required-log-markers>
+      <forbidden-log-markers>
+        <marker-1>[Audio][captureLoop][BLOCK_WASAPI_SYSTEM_MIRROR]</marker-1>
+      </forbidden-log-markers>
+    </V-M-AUDIO-PORTAUDIO>
+
+    <Gate-AM-3 name="PortAudio capture gate">
+      <requires>AM-203,AM-304</requires>
+      <verify>scripts/audio-smoke-matrix.ps1 with peak gate 0.01</verify>
+    </Gate-AM-3>
+
+    <V-M-RECORDER MODULE="M-RECORDER" PRIORITY="high">
+      <implementation-steps>P2-204,P2-205,P2-206,P2-207,P2-208</implementation-steps>
+      <test-files>
+        <file>crates/mr-recorder/tests/recorder_test.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p mr-recorder</check-1>
+        <check-2>cargo test -p mr-recorder -- write_single rotation dual_track pause_resume finalize</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">3 chunks written then finalize.</scenario-1>
+        <scenario-2 kind="failure">Pause: no chunk file growth.</scenario-2>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Recorder][start][BLOCK_START]</marker-1>
+        <marker-2>[Recorder][writeChunk][BLOCK_CHUNK_WRITE]</marker-2>
+        <marker-3>[Recorder][finalize][BLOCK_FINALIZE]</marker-3>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>Pause path must not emit BLOCK_CHUNK_WRITE until resume.</assertion-1>
+      </required-trace-assertions>
+    </V-M-RECORDER>
+
+    <V-M-DETECTOR MODULE="M-DETECTOR" PRIORITY="high">
+      <implementation-steps>P4-407,P4-408,P4-409</implementation-steps>
+      <test-files>
+        <file>crates/mr-detector/tests/detector_test.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p mr-detector</check-1>
+        <check-2>cargo test -p mr-detector -- snooze auto_start</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">Mic active 5s → BLOCK_MIC_THRESHOLD_MET.</scenario-1>
+        <scenario-2 kind="alternate">Snooze → BLOCK_SNOOZE, no BLOCK_PROMPT.</scenario-2>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Detector][poll][BLOCK_MIC_THRESHOLD_MET]</marker-1>
+        <marker-2>[Detector][snooze][BLOCK_SNOOZE]</marker-2>
+      </required-log-markers>
+    </V-M-DETECTOR>
+
+    <V-M-IPC MODULE="M-IPC" PRIORITY="high">
+      <implementation-steps>P0-003,P1-108</implementation-steps>
+      <test-files>
+        <file>crates/mr-ipc/tests/ipc_stub_test.rs</file>
+        <file>crates/mr-ipc/tests/ensure_worker_test.rs</file>
+        <file>python-worker/tests/test_health.py</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p mr-ipc</check-1>
+        <check-2>pytest python-worker/tests/test_health.py</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">Stub worker health 200.</scenario-1>
+        <scenario-2 kind="failure">Worker down → BLOCK_HEALTH_FAIL.</scenario-2>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[IPC][ensureWorker][BLOCK_HEALTH_OK]</marker-1>
+        <marker-2>[IPC][ensureWorker][BLOCK_HEALTH_FAIL]</marker-2>
+      </required-log-markers>
+    </V-M-IPC>
+
+    <V-M-PY-WORKER MODULE="M-PY-WORKER" PRIORITY="high">
+      <implementation-steps>P0-003,P3-301,P3-302,P3-303,P3-305,P3-306,P5-501,P5-502,P5-503</implementation-steps>
+      <test-files>
+        <file>python-worker/tests/test_health.py</file>
+        <file>python-worker/tests/test_transcribe_mock.py</file>
+        <file>python-worker/tests/test_segments.py</file>
+        <file>python-worker/tests/test_merge.py</file>
+        <file>python-worker/tests/test_download.py</file>
+        <file>python-worker/tests/test_gigaam_integration.py</file>
+        <file>python-worker/tests/test_llm_client.py</file>
+        <file>python-worker/tests/test_templates.py</file>
+        <file>python-worker/tests/test_summarize_mock.py</file>
+        <file>python-worker/tests/test_llm_test_endpoint.py</file>
+      </test-files>
+      <module-checks>
+        <check-1>pytest python-worker/tests -m "not integration"</check-1>
+        <check-2>pytest python-worker/tests/test_gigaam_integration.py -m integration</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">merge segments.jsonl → merged.json.</scenario-1>
+        <scenario-2 kind="failure">LLM timeout → BLOCK_SUMMARIZE fail marker.</scenario-2>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[PyWorker][mergeTranscript][BLOCK_MERGE]</marker-1>
+        <marker-2>[PyWorker][summarize][BLOCK_SUMMARIZE]</marker-2>
+      </required-log-markers>
+    </V-M-PY-WORKER>
+
+    <V-M-CORE MODULE="M-CORE" PRIORITY="high">
+      <implementation-steps>P2-209,P2-210,P2-211,P3-307,P3-308,P5-504,P5-507</implementation-steps>
+      <test-files>
+        <file>crates/mr-core/tests/state_machine_test.rs</file>
+        <file>crates/mr-core/tests/recovery_test.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p mr-core</check-1>
+        <check-2>cargo test -p mr-core -- state_machine record_stop conflict pipeline_transcribe retranscribe resummarize consent recovery</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">idle→recording→finalizing→transcribing→ready.</scenario-1>
+        <scenario-2 kind="failure">Double start → BLOCK_REJECT_CONFLICT.</scenario-2>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Core][transition][BLOCK_STATE_TRANSITION]</marker-1>
+        <marker-2>[Core][startRecording][BLOCK_REJECT_CONFLICT]</marker-2>
+      </required-log-markers>
+    </V-M-CORE>
+
+    <V-M-API MODULE="M-API" PRIORITY="high">
+      <implementation-steps>P4-401,P4-402,P4-403,P4-404</implementation-steps>
+      <test-files>
+        <file>crates/mr-api/tests/api_test.rs</file>
+        <file>tests/e2e/api.spec.ts</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p mr-api</check-1>
+        <check-2>cargo test -p mr-api -- health_config meetings</check-2>
+        <check-3>npx playwright test tests/e2e/api.spec.ts</check-3>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">GET /health 200.</scenario-1>
+        <scenario-2 kind="success">POST /record/start + stop smoke.</scenario-2>
+      </scenarios>
+    </V-M-API>
+
+    <V-M-CLI MODULE="M-CLI" PRIORITY="medium">
+      <implementation-steps>P4-405,P4-406</implementation-steps>
+      <test-files>
+        <file>crates/mr-cli/tests/cli_test.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p mr-cli</check-1>
+        <check-2>cargo test -p mr-cli -- full</check-2>
+      </module-checks>
+    </V-M-CLI>
+
+    <V-M-UI MODULE="M-UI" PRIORITY="medium">
+      <implementation-steps>P4-410,P4-411,P4-412,P4-413,P4-414,P4-415,P4-416,P5-505,P5-506,P5-509,P7-701,P7-702,P7-711,P7-714</implementation-steps>
+      <test-files>
+        <file>tests/e2e/tray.spec.ts</file>
+        <file>tests/e2e/overlay.spec.ts</file>
+        <file>tests/e2e/settings-storage-audio.spec.ts</file>
+        <file>tests/e2e/settings-detection-models.spec.ts</file>
+        <file>tests/e2e/settings-llm.spec.ts</file>
+        <file>tests/e2e/tray-actions.spec.ts</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo build -p mr-app</check-1>
+        <check-2>cargo test -p mr-app --lib tray_menu</check-2>
+        <check-3>npx playwright test tests/e2e</check-3>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">Settings сохраняют meetings_dir (API GET /config).</scenario-1>
+        <scenario-2 kind="success">Recording: start disabled, pause+stop enabled — VF-UI-001 S2.</scenario-2>
+        <scenario-3 kind="success">Tray stop returns before transcribe completes — markers BLOCK_TRAY_ACTION_QUEUED, BLOCK_STOP_ACCEPTED.</scenario-3>
+        <forbidden-marker>[UI][tray] start enabled while state=recording</forbidden-marker>
+      </scenarios>
+    </V-M-UI>
+
+    <VF-UI-001 ref="docs/ui-pipeline-optimization-plan.xml">
+      <scenario id="S1" kind="success">Idle: start enabled, pause/resume/stop disabled.</scenario>
+      <scenario id="S3" kind="success">POST /record/stop fast; async_post_stop true when STT on.</scenario>
+      <required-log-markers>
+        <marker>[UI][tray][BLOCK_TRAY_MENU_SYNC]</marker>
+        <marker>[UI][tray][BLOCK_TRAY_ACTION_QUEUED]</marker>
+        <marker>[API][recordStop][BLOCK_STOP_ACCEPTED]</marker>
+        <marker>[Core][stopRecording][BLOCK_FINALIZE_DEFERRED]</marker>
+      </required-log-markers>
+      <commands>
+        <cmd>cargo test -p mr-app --lib tray_menu</cmd>
+        <cmd>cargo test -p mr-api -p mr-core</cmd>
+      </commands>
+    </VF-UI-001>
+
+    <V-M-SERVICE MODULE="M-SERVICE" PRIORITY="medium">
+      <implementation-steps>P4-417</implementation-steps>
+      <test-files>
+        <file>crates/mr-service/tests/smoke_test.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p mr-service</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">Service starts API without tray.</scenario-1>
+      </scenarios>
+    </V-M-SERVICE>
+
+    <V-M-RECOVERY MODULE="M-RECOVERY" PRIORITY="medium">
+      <implementation-steps>P4-418</implementation-steps>
+      <test-files>
+        <file>crates/mr-core/tests/recovery_test.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p mr-core -- recovery</check-1>
+      </module-checks>
+      <required-log-markers>
+        <marker-1>[Recovery][scanIncomplete][BLOCK_OFFER_RECOVERY]</marker-1>
+      </required-log-markers>
+    </V-M-RECOVERY>
+
+    <V-M-MARKDOWN MODULE="M-MARKDOWN" PRIORITY="medium">
+      <implementation-steps>P3-304</implementation-steps>
+      <test-files>
+        <file>python-worker/tests/test_markdown.py</file>
+      </test-files>
+      <module-checks>
+        <check-1>pytest python-worker/tests/test_markdown.py</check-1>
+      </module-checks>
+    </V-M-MARKDOWN>
+
+    <V-M-KT-CONTRACT MODULE="M-KT-CONTRACT" PRIORITY="high">
+      <implementation-steps>P9-900</implementation-steps>
+      <test-files>
+        <file>crates/mr-ktalk/src/bundle.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p mr-ktalk -- bundle</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">serde roundtrip ext/bot/recording bundle без потерь.</scenario-1>
+        <scenario-2 kind="failure">Неизвестная schema_version → ошибка валидации.</scenario-2>
+      </scenarios>
+    </V-M-KT-CONTRACT>
+
+    <V-M-KT-INGEST MODULE="M-KT-INGEST" PRIORITY="high">
+      <implementation-steps>P9-901,P9-902</implementation-steps>
+      <test-files>
+        <file>crates/mr-ktalk/src/ingest.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p mr-ktalk -- ingest</check-1>
+      </module-checks>
+      <required-log-markers>
+        <marker-1>[KtalkIngest][ws][BLOCK_HELLO]</marker-1>
+        <marker-2>[KtalkIngest][ws][BLOCK_BYE_ENQUEUE]</marker-2>
+      </required-log-markers>
+    </V-M-KT-INGEST>
+
+    <V-M-KT-AUTH MODULE="M-KT-AUTH" PRIORITY="high">
+      <implementation-steps>P9-904,P9-905</implementation-steps>
+      <module-checks>
+        <check-1>cargo test -p mr-ktalk -- auth_broker</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">get-after-set возвращает токен; at-rest зашифрован.</scenario-1>
+        <scenario-2 kind="failure">Просрочка → stale=true; refresh-hint помечает перевыпуск.</scenario-2>
+      </scenarios>
+    </V-M-KT-AUTH>
+
+    <V-M-KT-REC MODULE="M-KT-REC" PRIORITY="medium">
+      <implementation-steps>P9-920,P9-921,P9-922,P9-923</implementation-steps>
+      <module-checks>
+        <check-1>cargo test -p mr-ktalk -- recordings</check-1>
+      </module-checks>
+    </V-M-KT-REC>
+
+    <V-M-KT-EXT MODULE="M-KT-EXT" PRIORITY="high">
+      <implementation-steps>P9-910,P9-911,P9-912,P9-913,P9-914,P9-915,P9-916</implementation-steps>
+      <test-files>
+        <file>clients/ktalk-extension/</file>
+      </test-files>
+      <scenarios>
+        <scenario-1 kind="success">Живая встреча: пер-трековый PCM + имена из presence/AudioSourcesMap → ingest.</scenario-1>
+        <scenario-2 kind="pending">MTS Link: живой микс → ненулевой WAV → транскрипт с именами; бот заходит гостем и выходит. НЕ пройдено 2026-11-26.</scenario-2>
+      </scenarios>
+    </V-M-KT-EXT>
+  </ModuleVerification>
+
+  <StepVerification>
+    <!-- Зеркало development-plan ImplementationOrder: id → verify -->
+    <gate-build steps="P0-001,P0-002,P0-003" verify="cargo build --workspace; pytest python-worker/tests/test_health.py" />
+    <P0-001 verify="cargo build --workspace" module="M-CONFIG" />
+    <P0-002 verify="cargo test -p mr-config -- logging_smoke" module="M-CONFIG" />
+    <P0-003 verify="pytest python-worker/tests/test_health.py" module="M-IPC" />
+    <P1-101 verify="cargo test -p mr-config -- config_types" module="M-CONFIG" />
+    <P1-102 verify="cargo test -p mr-config" module="M-CONFIG" />
+    <P1-103 verify="cargo test -p mr-config -- home_override" module="M-CONFIG" />
+    <P1-104 verify="cargo test -p mr-storage -- meeting_json" module="M-STORAGE" />
+    <P1-105 verify="cargo test -p mr-storage -- create_meeting" module="M-STORAGE" />
+    <P1-106 verify="cargo test -p mr-storage -- update_status" module="M-STORAGE" />
+    <P1-107 verify="cargo test -p mr-storage -- index" module="M-STORAGE" />
+    <P1-108 verify="cargo test -p mr-ipc" module="M-IPC" />
+    <P2-201 verify="cargo test -p mr-audio -- list_devices" module="M-AUDIO" />
+    <P2-202 verify="cargo test -p mr-audio" module="M-AUDIO" />
+    <P2-203 verify="cargo test -p mr-audio -- loopback" module="M-AUDIO" />
+    <P2-204 verify="cargo test -p mr-recorder -- write_single" module="M-RECORDER" />
+    <P2-205 verify="cargo test -p mr-recorder -- rotation" module="M-RECORDER" />
+    <P2-206 verify="cargo test -p mr-recorder -- dual_track" module="M-RECORDER" />
+    <P2-207 verify="cargo test -p mr-recorder -- pause_resume" module="M-RECORDER" vf="VF-003" />
+    <P2-208 verify="cargo test -p mr-recorder -- finalize" module="M-RECORDER" />
+    <P2-209 verify="cargo test -p mr-core -- state_machine" module="M-CORE" />
+    <P2-210 verify="cargo test -p mr-core -- record_stop" module="M-CORE" />
+    <P2-211 verify="cargo test -p mr-core -- conflict" module="M-CORE" vf="VF-004" />
+    <P3-301 verify="pytest python-worker/tests/test_transcribe_mock.py" module="M-PY-WORKER" />
+    <P3-302 verify="pytest python-worker/tests/test_segments.py" module="M-PY-WORKER" />
+    <P3-303 verify="pytest python-worker/tests/test_merge.py" module="M-PY-WORKER" />
+    <P3-304 verify="pytest python-worker/tests/test_markdown.py" module="M-MARKDOWN" />
+    <P3-305 verify="pytest python-worker/tests/test_download.py -m 'not slow'" module="M-PY-WORKER" />
+    <P3-306 verify="pytest python-worker/tests/test_gigaam_integration.py -m integration" module="M-PY-WORKER" />
+    <P3-307 verify="cargo test -p mr-core -- pipeline_transcribe" module="M-CORE" vf="VF-001" />
+    <P3-308 verify="cargo test -p mr-core -- retranscribe" module="M-CORE" />
+    <P4-401 verify="cargo test -p mr-api -- health_config" module="M-API" />
+    <P4-402 verify="cargo test -p mr-api" module="M-API" vf="VF-004" />
+    <P4-403 verify="cargo test -p mr-api -- meetings" module="M-API" />
+    <P4-404 verify="npx playwright test tests/e2e/api.spec.ts" module="M-API" />
+    <P4-405 verify="cargo test -p mr-cli" module="M-CLI" />
+    <P4-406 verify="cargo test -p mr-cli -- full" module="M-CLI" />
+    <P4-407 verify="cargo test -p mr-detector" module="M-DETECTOR" />
+    <P4-408 verify="cargo test -p mr-detector -- snooze" module="M-DETECTOR" />
+    <P4-409 verify="cargo test -p mr-detector -- auto_start" module="M-DETECTOR" vf="VF-002" />
+    <P4-410 verify="cargo build -p mr-app" module="M-UI" />
+    <P4-411 verify="npx playwright test tests/e2e/tray.spec.ts" module="M-UI" />
+    <P4-412 verify="npx playwright test tests/e2e/overlay.spec.ts" module="M-UI" vf="VF-002" />
+    <P4-413 verify="npx playwright test tests/e2e/overlay.spec.ts" module="M-UI" />
+    <P4-414 verify="npx playwright test tests/e2e/settings-storage-audio.spec.ts" module="M-UI" />
+    <P4-415 verify="npx playwright test tests/e2e/settings-detection-models.spec.ts" module="M-UI" />
+    <P4-416 verify="cargo test -p mr-app -- single_instance" module="M-UI" />
+    <P4-417 verify="cargo test -p mr-service" module="M-SERVICE" />
+    <P4-418 verify="cargo test -p mr-core -- recovery" module="M-RECOVERY" vf="VF-006" />
+    <P5-501 verify="pytest python-worker/tests/test_llm_client.py" module="M-PY-WORKER" />
+    <P5-502 verify="pytest python-worker/tests/test_templates.py" module="M-PY-WORKER" />
+    <P5-503 verify="pytest python-worker/tests/test_summarize_mock.py" module="M-PY-WORKER" />
+    <P5-504 verify="cargo test -p mr-core -- resummarize" module="M-CORE" vf="VF-005" />
+    <P5-505 verify="npx playwright test tests/e2e/settings-llm.spec.ts" module="M-UI" />
+    <P5-506 verify="npx playwright test tests/e2e/tray-actions.spec.ts" module="M-UI" />
+    <P5-507 verify="cargo test -p mr-core -- consent" module="M-CORE" />
+    <P5-508 verify="scripts/package-portable.ps1" module="M-CORE" />
+    <P5-509 verify="cargo test --workspace &amp;&amp; pytest &amp;&amp; npx playwright test" module="M-UI" vf="VF-001" />
+    <AM-001 verify="grep portaudio-kit docs/requirements.xml" module="docs" />
+    <AM-004 verify="docs/audio-loopback-windows.md" module="docs" />
+    <AM-101 verify="Test-Path capture-helper/capture/device_pick.py" module="M-AUDIO-HELPER" />
+    <AM-102 verify="capture_dual.py; capture_stream.py" module="M-AUDIO-HELPER" />
+    <AM-103 verify="scripts/package-portable.ps1" module="scripts" />
+    <AM-201 verify="cargo build -p mr-audio" module="M-AUDIO" />
+    <AM-202 verify="cargo test -p mr-audio -- portaudio_bridge" module="M-AUDIO" />
+    <AM-203 verify="cargo run -p mr-audio --example capture_record -- --secs 12" module="M-AUDIO" />
+    <AM-204 verify="cargo run -p mr-audio --example canonical_audio_check" module="M-AUDIO" />
+    <AM-205 verify="cargo test -p mr-config" module="M-CONFIG" />
+    <AM-301 verify="cargo test -p mr-core" module="M-CORE" />
+    <AM-304 verify="scripts/audio-smoke-matrix.ps1" module="scripts" gate="Gate-AM-3" />
+    <AM-305 verify="cargo build -p mr-audio --examples" module="M-AUDIO" />
+    <AM-402 verify="grep BLOCK_APP_LOOPBACK_DISABLED" module="M-AUDIO" />
+    <P9-900 verify="cargo test -p mr-ktalk -- bundle_roundtrip" module="M-KT-CONTRACT" />
+    <P9-901 verify="cargo test -p mr-ktalk -- ingest" module="M-KT-INGEST" />
+    <P9-902 verify="cargo test -p mr-ktalk -- ingest_to_core" module="M-KT-INGEST" />
+    <P9-902b verify="pytest python-worker/tests/test_ktalk_tracks.py" module="M-PY-WORKER" />
+    <P9-903 verify="pytest python-worker/tests/test_speaker_from_key.py" module="M-PY-WORKER" />
+    <P9-904 verify="cargo test -p mr-ktalk -- auth_broker" module="M-KT-AUTH" />
+    <P9-905 verify="live: расширение публикует токен" module="M-KT-AUTH" />
+    <P9-910 verify="load unpacked; инжект на *.ktalk.ru" module="M-KT-EXT" />
+    <P9-911 verify="E2E: одна дорожка в ingest" module="M-KT-EXT" />
+    <P9-912 verify="IdentityMap из AudioSourcesMap+presence" module="M-KT-EXT" />
+    <P9-913 verify="live dominant events" module="M-KT-EXT" />
+    <P9-914 verify="track_id→participant_key стабильно" module="M-KT-EXT" />
+    <P9-915 verify="E2E реальная встреча → meeting.md с именами" module="M-KT-EXT" vf="VF-KT-1" />
+    <P9-916 verify="оппортунистически на встрече 3+" module="M-KT-EXT" />
+    <P9-920 verify="cargo test -p mr-ktalk -- recordings_list" module="M-KT-REC" />
+    <P9-921 verify="cargo test -p mr-ktalk -- rec_extract" module="M-KT-REC" />
+    <P9-922 verify="cargo test -p mr-ktalk -- rec_dedup" module="M-KT-REC" />
+    <P9-923 verify="E2E одна запись → transcript" module="M-KT-REC" vf="VF-KT-2" />
+  </StepVerification>
+
+  <PhaseGates>
+    <Gate-Phase-0 PHASE="Phase-0">
+      <goal>Workspace + logging + worker /health.</goal>
+      <required-steps>P0-001,P0-002,P0-003</required-steps>
+      <commands>
+        <command-1>cargo build --workspace</command-1>
+        <command-2>pytest python-worker/tests/test_health.py</command-2>
+      </commands>
+      <required-evidence>
+        <evidence-1>gate-build green.</evidence-1>
+      </required-evidence>
+    </Gate-Phase-0>
+
+    <Gate-Phase-1 PHASE="Phase-1">
+      <goal>Config + storage + IPC client.</goal>
+      <required-steps>P1-101,P1-102,P1-103,P1-104,P1-105,P1-106,P1-107,P1-108</required-steps>
+      <commands>
+        <command-1>cargo test -p mr-config -p mr-storage -p mr-ipc</command-1>
+      </commands>
+      <required-evidence>
+        <evidence-1>V-M-CONFIG, V-M-STORAGE, V-M-IPC markers.</evidence-1>
+      </required-evidence>
+    </Gate-Phase-1>
+
+    <Gate-Phase-2 PHASE="Phase-2">
+      <goal>Запись wav/chunks; core record/stop; conflict.</goal>
+      <required-steps>P2-201,P2-202,P2-203,P2-204,P2-205,P2-206,P2-207,P2-208,P2-209,P2-210,P2-211</required-steps>
+      <commands>
+        <command-1>cargo test -p mr-audio -p mr-recorder -p mr-core</command-1>
+      </commands>
+      <required-evidence>
+        <evidence-1>VF-003 via P2-207.</evidence-1>
+        <evidence-2>VF-004 prep via P2-211.</evidence-2>
+      </required-evidence>
+    </Gate-Phase-2>
+
+    <Gate-Phase-3 PHASE="Phase-3">
+      <goal>STT pipeline mock + integration gate.</goal>
+      <required-steps>P3-301,P3-302,P3-303,P3-304,P3-305,P3-306,P3-307,P3-308</required-steps>
+      <commands>
+        <command-1>pytest python-worker/tests -m "not integration"</command-1>
+        <command-2>cargo test -p mr-core -- pipeline_transcribe retranscribe</command-2>
+      </commands>
+      <required-evidence>
+        <evidence-1>VF-001 via P3-307.</evidence-1>
+        <evidence-2>P3-306 optional nightly.</evidence-2>
+      </required-evidence>
+    </Gate-Phase-3>
+
+    <Gate-Phase-4 PHASE="Phase-4">
+      <goal>API, CLI, detector, UI, service, recovery.</goal>
+      <required-steps>P4-401,P4-402,P4-403,P4-404,P4-405,P4-406,P4-407,P4-408,P4-409,P4-410,P4-411,P4-412,P4-413,P4-414,P4-415,P4-416,P4-417,P4-418</required-steps>
+      <commands>
+        <command-1>cargo test --workspace</command-1>
+        <command-2>npx playwright test tests/e2e</command-2>
+      </commands>
+      <required-evidence>
+        <evidence-1>VF-002, VF-004, VF-006.</evidence-1>
+        <evidence-2>tech_task.md §21 п.1–10 (кроме LLM/portable).</evidence-2>
+      </required-evidence>
+    </Gate-Phase-4>
+
+    <Gate-Phase-5 PHASE="Phase-5">
+      <goal>LLM, portable, полный E2E.</goal>
+      <required-steps>P5-501,P5-502,P5-503,P5-504,P5-505,P5-506,P5-507,P5-508,P5-509</required-steps>
+      <commands>
+        <command-1>pytest python-worker/tests</command-1>
+        <command-2>scripts/package-portable.ps1</command-2>
+        <command-3>cargo test --workspace &amp;&amp; npx playwright test</command-3>
+      </commands>
+      <required-evidence>
+        <evidence-1>VF-005 via P5-504.</evidence-1>
+        <evidence-2>VF-001 + tech_task.md §21 полностью via P5-509.</evidence-2>
+      </required-evidence>
+    </Gate-Phase-5>
+
+    <Gate-Phase-UI PHASE="Phase-UI">
+      <goal>Отзывчивый tray и async post-stop pipeline.</goal>
+      <required-steps>P7-701,P7-702,P7-703,P7-711,P7-712,P7-713,P7-714,P7-721,P7-722,P7-723</required-steps>
+      <commands>
+        <command-1>cargo test -p mr-app --lib tray_menu</command-1>
+        <command-2>cargo test -p mr-api -p mr-core</command-2>
+      </commands>
+      <required-evidence>
+        <evidence-1>VF-UI-001 log markers in production/tests.</evidence-1>
+      </required-evidence>
+    </Gate-Phase-UI>
+
+    <VF-RT-001 ref="docs/realtime-transcription-plan.xml" stage="RT-1">
+      <purpose>Live STT без overlap; тест chunk_duration_sec=5; disjoint границы — known limitation.</purpose>
+      <config-requirement>chunk_duration_sec=5, chunk_overlap_sec=0</config-requirement>
+      <scenario id="S1" kind="success">segments.jsonl пополняется каждые ~5 с записи.</scenario>
+      <scenario id="S2" kind="success">ingest только ENQUEUE.</scenario>
+      <scenario id="S6" kind="success">pause: offset без паузы.</scenario>
+      <required-log-markers>
+        <marker>[Core][ingestBridge][BLOCK_STT_ENQUEUE]</marker>
+        <marker>[Core][sttScheduler][BLOCK_STT_DEQUEUE]</marker>
+        <marker>[PyWorker][append_segment][BLOCK_SEGMENT_APPEND]</marker>
+        <marker>[Core][sttScheduler][BLOCK_STT_DRAIN_ON_STOP]</marker>
+      </required-log-markers>
+      <forbidden-log-markers>
+        <marker>[Core][ingestBridge][BLOCK_TRANSCRIBE_ON_INGEST]</marker>
+      </forbidden-log-markers>
+    </VF-RT-001>
+
+    <VF-RT-002 ref="docs/realtime-transcription-plan.xml" stage="RT-2">
+      <purpose>Sliding overlap + merge dedup + concat_hop finalize.</purpose>
+      <config-requirement>chunk_duration_sec=5, chunk_overlap_sec=1 (тест)</config-requirement>
+      <scenario id="O1" kind="success">hop=4s; wav окна перекрываются.</scenario>
+      <scenario id="O2" kind="success">merged.md без дубля фразы в overlap zone.</scenario>
+      <scenario id="O3" kind="success">audio/mic.wav длительность ≈ timeline без удвоения PCM.</scenario>
+    </VF-RT-002>
+
+    <Gate-Phase-RT-1 PHASE="Phase-RT-1">
+      <goal>Этап 1: live queue, 5s chunks, без overlap.</goal>
+      <required-steps>P8-800,P8-801,P8-802,P8-811,P8-812,P8-813</required-steps>
+      <recommended-steps>P8-821,P8-822,P8-842</recommended-steps>
+      <commands>
+        <command-1>cargo test -p mr-recorder -p mr-core -p mr-config</command-1>
+        <command-2>pytest python-worker/tests/test_segments.py</command-2>
+        <command-3>manual record 30s MR_STT_ALLOW_STUB=1 — chunks каждые 5s</command-3>
+      </commands>
+    </Gate-Phase-RT-1>
+
+    <Gate-Phase-RT-2 PHASE="Phase-RT-2">
+      <goal>Этап 2: overlap + корректный merge и finalize.</goal>
+      <required-steps>P8-901,P8-902,P8-903,P8-904,P8-906</required-steps>
+      <optional-steps>P8-905</optional-steps>
+      <depends>Gate-Phase-RT-1</depends>
+    </Gate-Phase-RT-2>
+    <Gate-Phase-RW PHASE="Phase-RW" ref="docs/core-rework-plan.xml#Verification">
+      <check-1>cargo test --workspace</check-1>
+      <check-2>python-worker: pytest tests</check-2>
+      <check-3>E2E: meeting-recorder-cli transcribe synthetic_ru.wav → meeting.md содержит «## Транскрипт», status=ready</check-3>
+      <required-log-markers>
+        <marker-1>[Core][postProcess][BLOCK_POST_ENQUEUE]</marker-1>
+        <marker-2>[Core][postProcess][BLOCK_POST_TRANSCRIBE_OK]</marker-2>
+        <marker-3>[Audio][captureStream][BLOCK_CAPTURE_OPEN_OK] | [Audio][captureStream][BLOCK_CAPTURE_BLOCKED]</marker-3>
+      </required-log-markers>
+      <forbidden-log-markers>
+        <marker-1>[Core][sttScheduler][BLOCK_STT_CHUNK_FAIL]</marker-1>
+        <marker-2>[Audio][portaudioKit]</marker-2>
+      </forbidden-log-markers>
+      <evidence date="2026-10-22">
+        <e-1>cargo test --workspace -j 2: 92 passed, 0 failed</e-1>
+        <e-2>pytest python-worker/tests: 39 passed, 1 skipped; test_stt_engine на реальной модели (int8) — passed</e-2>
+        <e-3>E2E CLI transcribe (синтетическая речь, локальная очередь) → meeting.md, status=ready, текст без ошибок</e-3>
+        <e-4>E2E service API + MR_AUDIO_MOCK (две дорожки): start 91 мс, stop 176 мс, ready через 8 с после stop; «Вы»/«Собеседник» по времени</e-4>
+        <e-5>Реальное железо: capture_probe → BLOCK_CAPTURE_BLOCKED (KES блокирует захват для неподписанных exe; тот же IAudioClient в powershell.exe → S_OK); detect test видит powershell.exe, держащий микрофон</e-5>
+      </evidence>
+    </Gate-Phase-RW>
+
+    <Gate-Phase-KT-0 PHASE="Phase-KT-0" ref="docs/ktalk-design-detail.xml#MS1Checklist">
+      <check-1>cargo test -p mr-ktalk</check-1>
+      <check-2>pytest python-worker/tests/test_speaker_from_key.py</check-2>
+      <check-3>E2E: синтетический CaptureBundle → ingest → meeting.json с participants; bye → PostJob::Process enqueued</check-3>
+      <required-log-markers>
+        <marker-1>[KtalkIngest][ws][BLOCK_HELLO]</marker-1>
+        <marker-2>[KtalkAuth][broker][BLOCK_TOKEN_SET]</marker-2>
+      </required-log-markers>
+    </Gate-Phase-KT-0>
+
+    <Gate-Phase-KT-1 PHASE="Phase-KT-1" vf="VF-KT-1">
+      <check-1>Расширение грузится на *.ktalk.ru, SW открывает WS в ingest</check-1>
+      <check-2>E2E на живой встрече (2-3 чел): meeting.md со спикерами по реальным именам (не «Собеседник»)</check-2>
+      <required-log-markers>
+        <marker-1>[KtalkIngest][ws][BLOCK_TRACK_ADD]</marker-1>
+      </required-log-markers>
+    </Gate-Phase-KT-1>
+
+    <Gate-Phase-KT-2 PHASE="Phase-KT-2" vf="VF-KT-2">
+      <check-1>cargo test -p mr-ktalk -- recordings</check-1>
+      <check-2>E2E: одна запись Толка → mp4 → wav → transcript (диаризация fallback)</check-2>
+    </Gate-Phase-KT-2>
+  </PhaseGates>
+
+  <FailurePackets>
+    <packet-template>
+      <expected-fields>scenario, contract-ref, expected-evidence, observed-evidence, first-divergent-block, next-action</expected-fields>
+      <canonical-schema>docs/operational-packets.xml FailurePacketTemplate</canonical-schema>
+    </packet-template>
+  </FailurePackets>
+</VerificationPlan>

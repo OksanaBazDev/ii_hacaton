@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  GRACE detail: детальный дизайн ближнего горизонта интеграции с Контур.Толк.
+  Версия: 0.1.0 | Дата: 2026-10-25 | Родитель: docs/ktalk-integration-plan.xml
+  Покрывает MS-1 (шагающий скелет) + фазы KT-0/KT-1/KT-2 до уровня «можно писать код».
+  KT-3 (бот) и KT-4 (облако) здесь НЕ детализируются — остаются в стратегическом плане.
+  Все факты про Jitsi подтверждены живым захватом 2026-10-25 (tools/ktalk/, см. память ktalk-integration).
+-->
+<KTalkDesignDetail VERSION="0.1.0" parent="docs/ktalk-integration-plan.xml" grace-index="docs/grace-index.xml">
+
+  <ScopeCut id="MS1-CUT" note="Важно: скелет доказывает ИМЕНА, а не лайв.">
+    MS-1 транскрибирует пер-спикерные дорожки ПО ЗАВЕРШЕНИИ встречи (переиспользует существующий
+    PostJob::Process finalize+transcribe), а не инкрементально. Новизна скелета — корректные ИМЕНА
+    спикеров из Jitsi, не живость. Инкрементальная (лайв) транскрипция — следующий виток KT-1
+    (переиспользовать идеи superseded realtime-transcription-plan: отдельный STT-поток, live-очередь).
+  </ScopeCut>
+
+  <!-- ================= РАСКЛАДКА ПО РЕПОЗИТОРИЮ ================= -->
+  <RepoLayout>
+    <dir path="crates/mr-ktalk/" lang="rust" note="новый крейт воркспейса; модули ingest, auth, recordings">
+      <mod file="src/lib.rs">реэкспорт; MODULE_CONTRACT; типы CaptureBundle (Rust-сторона контракта)</mod>
+      <mod file="src/ingest.rs">axum WS+REST приём живого потока → mr-core/mr-storage</mod>
+      <mod file="src/auth.rs">брокер учётки: хранение/выдача sessionToken (at-rest шифрование в data/)</mod>
+      <mod file="src/recordings.rs">Модель 3: клиент /api/recordings + /recording-blob, скачивание</mod>
+      <mod file="src/bundle.rs">нормализация CaptureBundle (общая для ingest и recordings)</mod>
+    </dir>
+    <mount note="Роуты mr-ktalk монтируются в существующий Router mr-api (переиспуют AppState: core, queue, config, home). Отдельный бинарь не нужен — тот же публичный сервер 127.0.0.1:17340 или новый порт по конфигу."/>
+    <dir path="clients/ktalk-extension/" lang="js" note="MV3-расширение (Модель 1)">
+      <mod file="manifest.json">MV3; host_permissions *.ktalk.ru; content_scripts MAIN+ISOLATED; service_worker</mod>
+      <mod file="inject-main.js">MAIN-world: хуки RTCPeerConnection / WebSocket / RTCDataChannel; карта личности</mod>
+      <mod file="pcm-worklet.js">AudioWorkletProcessor: downmix→PCM16 на дорожку</mod>
+      <mod file="bridge-isolated.js">ISOLATED-world: мост postMessage ↔ chrome.runtime</mod>
+      <mod file="sw.js">service worker: WS-клиент в ingest; писатель токена в брокер</mod>
+    </dir>
+    <dir path="clients/ktalk-bot/" lang="js" note="Модель 2 (KT-3) — позже, переиспользует расширение"/>
+    <schema path="docs/capture-bundle.schema.json" note="JSON Schema контракта для JS-стороны (зеркало bundle.rs)"/>
+  </RepoLayout>
+
+  <!-- ================= КОНТРАКТЫ МОДУЛЕЙ (принцип GRACE #1) ================= -->
+  <ModuleContracts>
+    <module id="M-KT-CONTRACT" file="crates/mr-ktalk/src/bundle.rs + docs/capture-bundle.schema.json">
+      <purpose>Единый нормализованный артефакт CaptureBundle — шов capture↔transcription.</purpose>
+      <scope>Типы и (де)сериализация; валидация; версия схемы. Без сети и IO.</scope>
+      <depends>serde</depends>
+    </module>
+    <module id="M-KT-INGEST" file="crates/mr-ktalk/src/ingest.rs">
+      <purpose>Принять живой CaptureBundle-поток (WS PCM + REST/JSON метаданные) и завести встречу.</purpose>
+      <scope>WS-эндпоинт, разбор кадров, запись пер-трековых WAV-сегментов (как mr-recorder),
+        создание meeting через mr-core/mr-storage, enqueue транскрипции. Backpressure.</scope>
+      <depends>M-CORE, M-STORAGE, M-RECORDER, M-KT-CONTRACT, M-KT-AUTH, axum</depends>
+    </module>
+    <module id="M-KT-AUTH" file="crates/mr-ktalk/src/auth.rs">
+      <purpose>Брокер учётки: один писатель (расширение) — много читателей (ingest-мета, recordings, bot).</purpose>
+      <scope>set/get sessionToken; шифрование at-rest (DPAPI/локальный ключ); TTL; сигнал на 401.</scope>
+      <depends>M-CONFIG (data dir), M-STORAGE (atomic write)</depends>
+    </module>
+    <module id="M-KT-REC" file="crates/mr-ktalk/src/recordings.rs">
+      <purpose>Модель 3: завершённые записи Толка → аудио → CaptureBundle(source=recording).</purpose>
+      <scope>GET /api/recordings (пагинация), /recording-blob range-download, ffmpeg extract, дедуп по key.</scope>
+      <depends>M-KT-AUTH (токен), M-KT-CONTRACT, reqwest</depends>
+    </module>
+    <module id="M-KT-EXT" file="clients/ktalk-extension/">
+      <purpose>Захват в браузере: пер-трековый PCM + личность из Jitsi → ingest; публикация токена → брокер.</purpose>
+      <scope>MV3; MAIN-world хуки; AudioWorklet; парсер colibri/presence; WS в ingest. Без транскрипции.</scope>
+      <depends>M-KT-INGEST (WS), M-KT-AUTH (PUT токена)</depends>
+    </module>
+  </ModuleContracts>
+
+  <!-- ================= ПРОТОКОЛ 1: CaptureBundle по проводу ================= -->
+  <Protocol id="PROTO-BUNDLE" name="CaptureBundle wire (WS)">
+    <transport>Один WS на встречу. Текстовые кадры = JSON-контроль. Бинарные кадры = аудио.</transport>
+    <control name="hello" dir="ext->ingest">{ schema_version, meeting_id, source:"ext", title, started_at, space_url }</control>
+    <control name="participants" dir="ext->ingest">[ { key, display_name, endpoint_id } ]  (из presence)</control>
+    <control name="track_add" dir="ext->ingest">{ track_id, participant_key|null, kind:"per_speaker|mixed|self", ssrc }</control>
+    <control name="track_remove" dir="ext->ingest">{ track_id }</control>
+    <control name="event" dir="ext->ingest">{ t_ms, type:"join|leave|dominant_speaker", participant_key }</control>
+    <control name="bye" dir="ext->ingest">{ reason }  — финализация bundle</control>
+    <control name="ack" dir="ingest->ext">{ meeting_uuid }  — после hello; плюс { pause:true|false } для backpressure</control>
+    <audioframe note="бинарный кадр, little-endian">
+      byte[0]=0x01 (audio); u8 track_ref; u32 seq; u64 t_ms; u8 codec(0=pcm16); u32 sample_rate; остаток = PCM16LE mono.
+      track_ref — короткий id, присвоенный в track_add (мапа track_id→u8 на стороне ext).
+    </audioframe>
+    <decisions>
+      <d>Ресемпл до 16к — на ВОРКЕРЕ (reuse Kaiser mr-audio), ext шлёт нативные 48к (без потерь).</d>
+      <d>Сегментация ~30 с на дорожку — на стороне ingest (ротация WAV), не ext.</d>
+    </decisions>
+  </Protocol>
+
+  <!-- ================= ПРОТОКОЛ 2: ingest-эндпоинт ================= -->
+  <Protocol id="PROTO-INGEST" name="Ingest endpoint (mr-ktalk в Router mr-api)">
+    <route method="GET" path="/ktalk/ingest/ws">WS-upgrade; далее PROTO-BUNDLE. На hello → mr-core создаёт/привязывает meeting.</route>
+    <mapping>
+      <on evt="hello">mr-storage: создать meeting(meeting_id→uuid), записать source/space_url; вернуть ack{meeting_uuid}.</on>
+      <on evt="participants">сохранить participants (key, display_name) в meeting.json.</on>
+      <on evt="track_add">зарегистрировать дорожку; открыть пер-трековый WAV-писатель (как mr-recorder chunk).</on>
+      <on evt="audioframe">дозапись PCM в текущий WAV-сегмент дорожки; ротация по ~30 с.</on>
+      <on evt="bye">закрыть WAV; enqueue PostJob::Process{finalize:true, transcribe:true} по встрече (MS-1: транскрипция в конце).</on>
+    </mapping>
+    <backpressure>Если запись не поспевает — ack{pause:true}; ext буферизует/притормаживает AudioWorklet-доставку.</backpressure>
+    <future note="KT-1 лайв">Вместо «transcribe в bye» — enqueue по закрытию каждого 30с-сегмента дорожки (live STT-поток).</future>
+  </Protocol>
+
+  <!-- ================= ПРОТОКОЛ 3: брокер учётки ================= -->
+  <Protocol id="PROTO-AUTH" name="Auth broker (mr-ktalk)">
+    <route method="PUT" path="/ktalk/auth/token">{ session_token, expires_at, space_url } — писатель=расширение(sw). 204.</route>
+    <route method="GET" path="/ktalk/auth/token">→ { session_token, expires_at, stale:bool } — читатели=recordings/bot.</route>
+    <route method="POST" path="/ktalk/auth/refresh-hint">читатель сигналит «получил 401» → брокер помечает stale, ext перевыпустит.</route>
+    <storage>data/ktalk/token.enc — шифр at-rest (Windows DPAPI CurrentUser или локальный ключ); atomic write (M-STORAGE).</storage>
+    <refresh>ext (MAIN) читает localStorage.session.data.token (+ .expiresAt) — приложение само минтит/рефрешит; писатель по таймеру/изменению шлёт PUT свежий токен в брокер. Своё минтить не нужно (IQ-3 РЕШЕНО). Резерв: POST /api/authorize/session.</refresh>
+  </Protocol>
+
+  <!-- ================= РАЗБОР РАСШИРЕНИЯ (MS-1) ================= -->
+  <ExtensionBreakdown>
+    <world name="MAIN" file="inject-main.js" critical="true">
+      <hook t="RTCPeerConnection">обернуть конструктор ДО приложения (world:MAIN обязателен); копить pc;
+        на pc.ontrack/getReceivers — завести AudioWorklet на каждую входящую audio-track → PCM16 → наружу.</hook>
+      <hook t="RTCDataChannel">тапить "JVB data channel": парсить colibriClass:
+        AudioSourcesMap (ssrc→owner endpointId), DominantSpeakerEndpointChangeEvent (активный). [CONFIRMED]</hook>
+      <hook t="WebSocket">тапить XMPP-WS: presence endpointId→{nick, user-info.key}. [CONFIRMED]</hook>
+      <state>IdentityMap: ssrc→owner→{key,nick}; track_id→ssrc (из getStats); свой mic-track→kind=self («Вы»).</state>
+      <out>window.postMessage(bundle-события + transferable PCM ArrayBuffer) → ISOLATED.</out>
+    </world>
+    <world name="ISOLATED" file="bridge-isolated.js">
+      релей window.postMessage ↔ chrome.runtime (MAIN не имеет доступа к chrome.* / SW).
+    </world>
+    <sw file="sw.js">
+      держит WebSocket в ingest (ws://127.0.0.1:17340/ktalk/ingest/ws — loopback не mixed-content, IQ-1 РЕШЕНО);
+      шлёт control+audio кадры; писатель токена: получает из MAIN значение localStorage.session.data.token
+      (+expiresAt) и PUT в брокер (IQ-3 РЕШЕНО — минтить не нужно).
+    </sw>
+    <lifecycle>
+      join → hello; presence → participants; ontrack+AudioSourcesMap → track_add; говорение → audioframes;
+      DominantSpeaker → event; leave/room-empty → bye.
+    </lifecycle>
+  </ExtensionBreakdown>
+
+  <!-- ================= АДАПТАЦИЯ ТРАНСКРИПЦИИ ================= -->
+  <TranscriptionAdaptation>
+    <now>python-worker: mixed WAV → VAD → chunk → GigaAM → диаризация → «Вы»/«Собеседник».</now>
+    <ms1>Пер-трековые WAV (по участнику) → GigaAM по каждой; диаризация ВЫКЛ; speaker = display_name(participant_key).</ms1>
+    <reuse>VAD, чанкинг, job API, PostProcessQueue, merge_transcript — без изменений логики, меняется только источник дорожек и источник speaker.</reuse>
+    <markdown>markdown_export: speaker = имя по key; «Вы» только для kind=self; «Собеседник» только для kind=mixed (Модель 3).</markdown>
+    <fallback>kind=mixed (запись/один микс) → диаризация как сейчас.</fallback>
+  </TranscriptionAdaptation>
+
+  <!-- ================= МОДЕЛЬ ДАННЫХ ================= -->
+  <DataModelMapping>
+    <field meeting_json="id">uuid, присвоенный mr-core; meeting_id (room) хранится как external_id.</field>
+    <field meeting_json="participants[]">{ key, display_name } из presence.</field>
+    <field meeting_json="tracks[]">{ track_id, participant_key, kind, wav_segments[] }.</field>
+    <field meeting_json="source">ext|bot|recording — для выбора ветки транскрипции (имена vs диаризация).</field>
+    <dedup>Модель 3: не перекачивать/не перетранскрибировать по recording key (индекс обработанных).</dedup>
+  </DataModelMapping>
+
+  <!-- ================= АТОМАРНЫЙ ЧЕКЛИСТ MS-1 ================= -->
+  <MS1Checklist note="тончайший E2E до реального meeting.md с именем; порядок = критический путь скелета">
+    <s n="1" step="P9-900">bundle.rs: типы CaptureBundle + capture-bundle.schema.json; roundtrip-тест.</s>
+    <s n="2" step="P9-904">auth.rs: брокер PUT/GET токена + шифрование; unit-тест get-after-set.</s>
+    <s n="3" step="P9-901">ingest.rs: WS-эндпоинт, разбор control+audioframe, пер-трековый WAV, ack. Тест синтетическим потоком.</s>
+    <s n="4" step="P9-902">Проводка ingest→mr-core: hello→meeting, bye→enqueue Process. Тест: bundle→meeting.json.</s>
+    <s n="5" step="P9-903">python-worker: speaker=display_name по key при per_speaker; pytest.</s>
+    <s n="6" step="P9-910">Расширение: manifest + MAIN-инъекция + SW-WS-клиент (пустой каркас, грузится на *.ktalk.ru).</s>
+    <s n="7" step="P9-911">Хук RTCPeerConnection + AudioWorklet → PCM16 в SW → ingest (одна дорожка).</s>
+    <s n="8" step="P9-912">Хуки DataChannel+WebSocket: IdentityMap ssrc→owner→{key,nick}; track_add с participant_key.</s>
+    <s n="9" step="P9-915">E2E на живой встрече в отладочном Chrome → meeting.md с РЕАЛЬНЫМ именем. ВЕХА MS-1 достигнута.</s>
+  </MS1Checklist>
+
+  <!-- ================= ОТКРЫТЫЕ ВОПРОСЫ РЕАЛИЗАЦИИ ================= -->
+  <OpenImplQuestions>
+    <q id="IQ-1" sev="med" status="РЕШЕНО">ws://127.0.0.1 из https-страницы НЕ блокируется (loopback = potentially-trustworthy; проверено: ws://127.0.0.1 конструируется, ws://remote → SecurityError). Сокет можно держать и в странице, и в SW; для чистоты жизненного цикла — в SW.</q>
+    <q id="IQ-3" sev="med" status="РЕШЕНО">sessionToken лежит в localStorage: session.data.token (20 симв.) + session.data.expiresAt. Писатель ЧИТАЕТ его из storage (приложение само минтит/рефрешит). Своё минтить не нужно. Факт: POST /api/authorize/session (Allow:POST) существует как резерв (тело из id_token — не реверсили, не на критпути).</q>
+    <q id="IQ-4" sev="low" status="РЕШЕНО">Ingest и брокер монтируются в существующий публичный сервер 127.0.0.1:17340 под префиксом /ktalk/* (один axum Router). Отдельный порт не заводим.</q>
+    <q id="IQ-2" sev="low" status="отложено (не блокирует)">Свой mic-трек как self: pc.getSenders() audio → kind=self. Проверится попутно при первом живом хуке.</q>
+    <q id="IQ-5" sev="med" status="отложено (не блокирует MS-1)">Все ли активные спикеры получают свой audio-SSRC при 3+. НЕ блокирует: расширение проектируется под ОБА случая (пер-спикер → метка по дорожке; иначе fallback dominant-speaker+микс). Прайор: Jitsi last-N касается видео, аудио форвардится по всем. Проверить оппортунистически на реальной встрече 3+ (инструменты cdp-watch/cdp-confirm готовы).</q>
+  </OpenImplQuestions>
+</KTalkDesignDetail>

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Настройки</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body data-testid="settings-root">
+    <h1>Настройки</h1>
+
+    <div id="services-banner" class="services-banner" aria-live="polite">
+      <div class="services-lines" id="services-summary">Проверка служб…</div>
+      <div class="actions-row">
+        <button type="button" class="secondary" id="btn-check-services">
+          Проверить сейчас
+        </button>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="storage" type="button">Хранилище</button>
+      <button class="tab" data-tab="audio" type="button">Аудио</button>
+      <button class="tab" data-tab="detection" type="button">Детекция</button>
+      <button class="tab" data-tab="models" type="button">Модели</button>
+      <button class="tab" data-tab="llm" type="button">LLM</button>
+      <button class="tab" data-tab="templates" type="button">Шаблоны</button>
+      <button class="tab" data-tab="consent" type="button">Consent</button>
+    </nav>
+
+    <section id="panel-storage" class="panel active" data-testid="panel-storage">
+      <label class="field-label" for="meetings_dir">Папка встреч</label>
+      <input id="meetings_dir" name="storage.meetings_dir" />
+      <label class="field-label" for="vault_subfolder">Подпапка Obsidian</label>
+      <input id="vault_subfolder" name="obsidian.vault_subfolder" />
+    </section>
+
+    <section id="panel-audio" class="panel" data-testid="panel-audio">
+      <label class="field-label">Устройства записи</label>
+      <ul id="device-list"></ul>
+      <div class="actions-row">
+        <button type="button" class="secondary" id="btn-refresh-devices">
+          Обновить список
+        </button>
+      </div>
+      <p class="status" id="audio-capture-hint">
+        Захват: Windows WASAPI — микрофон и звук устройства вывода по умолчанию
+        (запись следует за ним при переключении наушники/колонки).
+        Выбрать другой микрофон: ПКМ по иконке в трее → <strong>Микрофон</strong>.
+        Если проверка пишет «Windows отказал программе в захвате», добавьте
+        meeting-recorder.exe в доверенные программы антивируса.
+      </p>
+      <div class="actions-row">
+        <button type="button" class="primary" id="btn-test-mic">
+          Проверить микрофон (4 с)
+        </button>
+        <button type="button" class="secondary" id="btn-play-mic-test" disabled>
+          Прослушать запись
+        </button>
+        <button type="button" class="secondary" id="btn-open-mic-test-folder">
+          Папка тестов
+        </button>
+      </div>
+      <p class="status" id="mic-test-status">Нажмите «Проверить» и говорите в микрофон.</p>
+    </section>
+
+    <section id="panel-detection" class="panel" data-testid="panel-detection">
+      <label class="checkbox-row">
+        <input type="checkbox" id="detection_enabled" />
+        <span>Включить детекцию встреч</span>
+      </label>
+      <label class="field-label" for="mic_threshold">Порог микрофона (сек)</label>
+      <input type="number" id="mic_threshold" name="detection.mic_active_threshold_sec" min="1" />
+      <label class="checkbox-row">
+        <input type="checkbox" id="auto_start" />
+        <span>Авто-старт записи</span>
+      </label>
+      <label class="field-label" for="auto_delay">Задержка авто-старта (сек)</label>
+      <input type="number" id="auto_delay" name="detection.auto_start_delay_sec" min="1" />
+    </section>
+
+    <section id="panel-models" class="panel" data-testid="panel-models">
+      <p class="status">
+        Веса GigaAM хранятся локально. У каждой модели — своя кнопка: скачать или удалить.
+      </p>
+      <label class="field-label" for="model_variant">Модель для распознавания (config)</label>
+      <select id="model_variant" name="stt.model_variant"></select>
+      <p class="status" id="model-active-hint">
+        Ниже — скачивание и удаление. Активная модель для записи — только среди ✓ скачанных.
+      </p>
+      <div id="models-catalog" class="models-catalog" aria-live="polite"></div>
+      <p class="status" id="model-status"></p>
+    </section>
+
+    <section id="panel-llm" class="panel" data-testid="panel-llm">
+      <label class="checkbox-row">
+        <input type="checkbox" id="llm_enabled" />
+        <span>Включить LLM summary</span>
+      </label>
+      <label class="field-label" for="llm_base_url">Base URL</label>
+      <input id="llm_base_url" name="llm.base_url" placeholder="https://api.openai.com/v1" />
+      <label class="field-label" for="llm_api_key">API-ключ (токен)</label>
+      <input
+        id="llm_api_key"
+        name="llm.api_key"
+        type="password"
+        autocomplete="off"
+        placeholder="sk-…"
+      />
+      <label class="field-label" for="llm_model">Модель</label>
+      <input id="llm_model" name="llm.model" placeholder="gpt-4o-mini" />
+      <label class="checkbox-row">
+        <input type="checkbox" id="llm_use_system_certs" checked />
+        <span>Использовать системные сертификаты Windows</span>
+      </label>
+      <label class="field-label" for="llm_ca_file">Свой PEM-сертификат (CA)</label>
+      <input type="file" id="llm_ca_file" accept=".pem,.crt,.cer" />
+      <p class="status" id="llm_ca_status">Если отключены системные сертификаты — загрузите PEM.</p>
+      <label class="field-label" for="llm_ca_path">Путь к PEM (в config.yaml)</label>
+      <input id="llm_ca_path" name="llm.tls.ca_cert_path" readonly placeholder="не задан" />
+      <label class="checkbox-row">
+        <input type="checkbox" id="llm_insecure_skip" />
+        <span>Не проверять TLS (только для отладки)</span>
+      </label>
+      <div class="actions-row">
+        <button type="button" class="primary" id="btn-test-llm">Проверить соединение</button>
+      </div>
+      <p class="status" id="llm-test-status"></p>
+    </section>
+
+    <section id="panel-templates" class="panel" data-testid="panel-templates">
+      <p class="status">Шаблоны: <span id="templates_dir"></span></p>
+      <div class="actions-row">
+        <button type="button" class="secondary" id="btn-open-templates">
+          Открыть папку шаблонов
+        </button>
+      </div>
+    </section>
+
+    <section id="panel-consent" class="panel" data-testid="panel-consent">
+      <label class="checkbox-row">
+        <input type="checkbox" id="consent_enabled" />
+        <span>Запрос согласия при старте записи</span>
+      </label>
+      <label class="field-label" for="consent_text">Текст для буфера обмена</label>
+      <textarea id="consent_text" rows="4" name="consent.copy_to_clipboard_text"></textarea>
+    </section>
+
+    <div class="footer-actions">
+      <button type="button" class="primary" id="btn-save">Сохранить</button>
+      <p class="status" id="save-status"></p>
+    </div>
+    <script src="settings.js"></script>
+  </body>
+</html>

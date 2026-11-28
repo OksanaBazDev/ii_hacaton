@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Запись встречи</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body data-testid="overlay-root">
+    <div class="overlay-body">
+      <p id="overlay-message">Обнаружена активность микрофона. Начать запись встречи?</p>
+      <div class="overlay-actions" role="group">
+        <button type="button" class="primary" id="btn-start" data-testid="overlay-start">
+          Начать
+        </button>
+        <button type="button" id="btn-snooze" data-testid="overlay-snooze">Не сейчас</button>
+      </div>
+    </div>
+    <script src="overlay.js"></script>
+  </body>
+</html>

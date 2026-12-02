@@ -132,7 +132,6 @@ def cmd_mail_list(args: argparse.Namespace) -> dict[str, Any]:
         body_chars=int(_opt(args, payload, "body_chars", default=4000)),
         max_bytes=int(_opt(args, payload, "max_bytes", default=2_000_000)),
         timeout=_opt(args, payload, "timeout"),
-        attachments=_opt(args, payload, "attachments"),
     )
     result["email"] = mask_email(cfg.email)
     return result

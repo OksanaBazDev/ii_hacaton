@@ -73,9 +73,10 @@
   <button data-tab="overview" class="active">Обзор</button>
   <button data-tab="meetings">Встречи</button>
   <button data-tab="tasks">Задачи</button>
+  <button data-tab="debtors">Должники</button>
   <button data-tab="extracts">Извлечения</button>
   <button data-tab="review">Разбор</button>
-  <button data-tab="people">Люди</button>
+  <button data-tab="people">Сотрудники</button>
   <button data-tab="connectors">Коннекторы</button>
   <button data-tab="calendar">Календарь</button>
   <button data-tab="search">Поиск</button>
@@ -106,7 +107,17 @@
   </section>
 
   <section id="calendar" hidden>
-    <iframe src="/calendar.html" title="Календарь демо" style="width:100%;height:1100px;border:0;border-radius:10px;background:#0b1220"></iframe>
+    <iframe src="/calendar.html?v=20261201-2" title="Календарь демо" style="width:100%;height:1100px;border:0;border-radius:10px;background:#0b1220"></iframe>
+  </section>
+
+  <section id="debtors" hidden>
+    <div class="box" style="margin-bottom:12px">
+      <h3 style="margin-top:0">Должники по задачам</h3>
+      <div class="muted" style="margin-bottom:8px">Просрочка строго более 3 дней. Письмо отправляется сотруднику автоматически.</div>
+      <button onclick="notifyDebtorsUI(this)">Отправить письма должникам</button>
+      <span id="debtors-status" class="muted" style="margin-left:8px"></span>
+    </div>
+    <div class="box" id="debtors-list"></div>
   </section>
 
   <section id="tasks" hidden>
@@ -133,6 +144,7 @@
     <div class="filters" id="tfilters">
       <button id="tv-kanban" onclick="setTaskView('kanban')">Канбан</button>
       <button id="tv-list" onclick="setTaskView('list')">Список</button>
+      <span class="muted">дата:</span><input id="task-date" type="date" />
       <span class="muted" id="tcount"></span>
     </div>
     <div class="box" style="margin-bottom:12px">
@@ -152,7 +164,7 @@
           <option value="normal" selected>обычный</option>
           <option value="low">низкий</option>
         </select>
-        <input id="nt-due" type="date" />
+        <span class="muted">срок:</span><input id="nt-due" type="date" />
         <button onclick="createTask()">Добавить</button>
       </div>
     </div>
@@ -257,12 +269,13 @@ let currentKind = null
 
 document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b))
-  for (const id of ['overview','meetings','tasks','extracts','review','people','connectors','demo','calendar','search']) $('#' + id).hidden = id !== b.dataset.tab
+  for (const id of ['overview','meetings','tasks','debtors','extracts','review','people','connectors','demo','calendar','search']) $('#' + id).hidden = id !== b.dataset.tab
   history.replaceState(null, '', '#' + b.dataset.tab)
-  const sectionNames = { overview: 'обзор', meetings: 'встречи', tasks: 'задачи', extracts: 'извлечения', review: 'разбор', people: 'люди', connectors: 'коннекторы', search: 'поиск' }
+  const sectionNames = { overview: 'обзор', meetings: 'встречи', tasks: 'задачи', debtors: 'должники', extracts: 'извлечения', review: 'разбор', people: 'сотрудники', connectors: 'коннекторы', search: 'поиск' }
   $('#crumbs').innerHTML = `<a href="/">база</a> → ${sectionNames[b.dataset.tab] ?? b.dataset.tab}`
   if (b.dataset.tab === 'meetings') loadMeetings()
   if (b.dataset.tab === 'tasks') loadTasks()
+  if (b.dataset.tab === 'debtors') loadDebtors()
   if (b.dataset.tab === 'extracts') loadExtracts()
   if (b.dataset.tab === 'review') loadReview()
   if (b.dataset.tab === 'people') loadPeople()
@@ -285,7 +298,7 @@ async function loadDemo() {
     card('Вечерний итог', 'Что сделано за день и что перенесено', '<button onclick="runDemoReport(\'evening\',this)">Собрать вечерний итог</button> <span id="demo-evening-result" class="muted"></span>'),
     card('Недельный отчёт', 'Освобождённые часы, решения, протоколы', '<button onclick="runDemoReport(\'weekly\',this)">Собрать отчёт за неделю</button> <span id="demo-weekly-result" class="muted"></span>'),
     card('2. Разбор почты', 'Очередь решений по письмам из Яндекса', '<button onclick="document.querySelector(\'button[data-tab=review]\').click()">Открыть разбор</button>'),
-    card('3. Встречи и расшифровки', '5 записанных встреч, 928 реплик', '<button onclick="document.querySelector(\'button[data-tab=meetings]\').click()">Открыть встречи</button>'),
+    card('3. Встречи и расшифровки', 'актуальные встречи и расшифровки', '<button onclick="document.querySelector(\'button[data-tab=meetings]\').click()">Открыть встречи</button>'),
     card('4. Протоколы', 'Готовые протоколы и извлечения', '<button onclick="document.querySelector(\'button[data-tab=extracts]\').click()">Открыть извлечения</button>'),
     card('5. Календарь', 'Публичный календарь Яндекса и события демо', '<button onclick="document.querySelector(\'button[data-tab=calendar]\').click()">Открыть календарь</button>'),
     card('6. Цифровой аватар', 'Говорящий аватар с голосом', '<a href="/avatar/" target="_blank"><button>Открыть аватар</button></a>'),
@@ -361,8 +374,19 @@ function setTaskView(v) { taskView = v; localStorage.setItem('taskView', v); loa
 
 async function loadTasks() {
   const t = tenant()
-  const rows = await api(`/api/agent/tasks?tenant=${t}`)
-  $('#tcount').textContent = `${rows.length} задач`
+  const dateInput = $('#task-date')
+  if (dateInput && !dateInput.value) {
+    dateInput.value = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' }).format(new Date())
+    dateInput.onchange = loadTasks
+  }
+  const dueInput = document.getElementById('nt-due')
+  if (dueInput && !dueInput.value) dueInput.value = dateInput?.value || ''
+  const selectedDate = dateInput?.value ?? ''
+  const allRows = await api(`/api/agent/tasks?tenant=${t}`)
+  const rows = selectedDate
+    ? allRows.filter((r) => String(r.due ?? '').slice(0, 10) === selectedDate)
+    : allRows
+  $('#tcount').textContent = `${rows.length} задач${selectedDate ? ` на ${selectedDate}` : ''}`
   $('#tv-kanban').className = taskView === 'kanban' ? 'on' : ''
   $('#tv-list').className = taskView === 'list' ? 'on' : ''
   const box = $('#taskview')
@@ -372,7 +396,7 @@ async function loadTasks() {
       <div class="khead">${c.title} <span>${rows.filter((r) => c.match.includes(r.status)).length}</span></div>
       ${rows.filter((r) => c.match.includes(r.status)).map((r) => `<div class="kcard" draggable="true" data-id="${esc(r.id)}">
         <div class="ktitle">${esc(r.title)}</div>
-        <div class="kmeta"><span>${esc(r.kind)}</span><span>${esc(r.executor)}</span>${r.agent_state ? `<span>${esc(r.agent_state)}</span>` : ''}</div>
+        <div class="kmeta"><span>${esc(r.kind)}</span><span>${esc(r.executor)}</span><span>${esc(r.assignee_name ?? 'без исполнителя')}</span>${r.agent_state ? `<span>${esc(r.agent_state)}</span>` : ''}</div>
       </div>`).join('')}
     </div>`).join('')}</div>`
     bindKanban()
@@ -382,11 +406,12 @@ async function loadTasks() {
   if (!connectors) connectors = (await api('/api/connectors')).connectors
     .filter((c) => c.enabled && c.ready && c.capabilities.includes('task.push'))
   box.innerHTML = `<div class="box"><table>
-    <thead><tr><th>Задача</th><th>Вид</th><th>Исполнитель</th><th>Срок</th><th>Статус</th><th></th></tr></thead>
+    <thead><tr><th>Задача</th><th>Вид</th><th>Исполнитель</th><th>Сотрудник</th><th>Срок</th><th>Статус</th><th></th></tr></thead>
     <tbody>${rows.map((x) => `<tr>
       <td title="${esc(x.title)}">${esc(x.title)}</td>
       <td class="muted">${esc(x.kind)}</td>
       <td class="muted">${esc(x.executor)}</td>
+      <td class="muted">${esc(x.assignee_name ?? '—')}</td>
       <td class="muted">${(x.due ?? '').slice(0, 10) || '—'}</td>
       <td><span class="kind ${x.status === 'done' ? 'obligation' : x.status === 'review' ? 'risk' : 'task'}">${TASK_STATUS[x.status] ?? x.status}</span></td>
       <td style="white-space:nowrap">
@@ -398,7 +423,7 @@ async function loadTasks() {
       <button onclick="deleteTaskUI('${x.id}')" title="удалить">×</button>
         ${(connectors ?? []).filter((c) => c.id !== 'file').map((c) =>
           `<button onclick="pushTaskUI('${x.id}','${c.id}')" title="отправить в ${esc(c.title)}">${esc(c.title)}</button>`).join('')}
-      </td></tr>`).join('') || '<tr><td colspan="6" class="empty">задач нет</td></tr>'}</tbody></table></div>`
+      </td></tr>`).join('') || '<tr><td colspan="7" class="empty">задач нет</td></tr>'}</tbody></table></div>`
 }
 
 function bindKanban() {
@@ -585,6 +610,33 @@ async function assign(id, tenant, btn) {
   })
   await loadReview()
   loadOverview()
+}
+
+async function loadDebtors() {
+  const rows = await api(`/api/debtors?tenant=${tenant()}`)
+  $('#debtors-list').innerHTML = rows.length ? `
+    <h3 style="margin-top:0">Найдено: ${rows.length}</h3>
+    <table><thead><tr><th>сотрудник</th><th>просрочка</th><th>задачи</th><th>письмо</th></tr></thead><tbody>
+    ${rows.map((d) => `<tr>
+      <td><b>${esc(d.name)}</b><br><span class="muted">${esc(d.email ?? 'email не указан')}</span></td>
+      <td class="bad">${d.maxDays} дн.</td>
+      <td>${d.tasks.map((t) => `<div>• ${esc(t.title)} — ${esc(t.due)} (${t.daysOverdue} дн.)</div>`).join('')}</td>
+      <td class="muted">${d.notifiedAt ? 'отправлено' : 'не отправлено'}</td>
+    </tr>`).join('')}
+    </tbody></table>` : '<div class="empty">Должников с просрочкой более 3 дней нет.</div>'
+  $('#debtors-status').textContent = ''
+}
+
+async function notifyDebtorsUI(btn) {
+  btn.disabled = true
+  try {
+    const r = await fetch(`/api/debtors/notify?tenant=${tenant()}`, { method: 'POST' })
+    const data = await r.json()
+    $('#debtors-status').textContent = data.error ? data.error : `писем: ${data.sent}, пропущено: ${data.skipped}, ошибок: ${data.failed}`
+    await loadDebtors()
+  } finally {
+    btn.disabled = false
+  }
 }
 
 let peopleScope = 'tenant'
@@ -827,7 +879,7 @@ async function addIdentityUI(personId) {
 }
 
 async function mergePeople(a, b, btn) {
-  if (!confirm('Слить этих людей в одного? Действие необратимо: второй человек исчезнет, его идентичности перейдут первому.')) return
+  if (!confirm('Слить этих сотрудников в одного? Действие необратимо: второй сотрудник исчезнет, его идентичности перейдут первому.')) return
   btn.disabled = true
   await fetch('/api/person/merge', {
     method: 'POST', headers: { 'content-type': 'application/json' },

@@ -216,7 +216,7 @@ async function joinMute(call, label, platform) {
         await call('Runtime.evaluate', { expression: 'window.__mrAvatarInit && window.__mrAvatarInit()' }).catch(() => {});
         const micCode = fs.readFileSync(path.resolve(__dirname, '..', 'ktalk-extension', 'mic-inject.js'), 'utf8');
         await call('Runtime.evaluate', { expression: micCode }).catch(() => {});
-        await call('Runtime.evaluate', { expression: `(()=>{const c=document.getElementById('btn-camera-off');if(c)c.click();const m=document.getElementById('btn-microphone-off');if(m)m.click();return {cam:!!c,mic:!!m,micId:m&&m.id}})()` }).catch(() => {});
+        await call('Runtime.evaluate', { expression: `(()=>{const c=document.getElementById('btn-camera-off');if(c)c.click();const m=document.getElementById('btn-microphone-on');if(m)m.click();return {cam:!!c,mic:!!m,micId:m&&m.id}})()` }).catch(() => {});
         await new Promise((r) => setTimeout(r, 1800));
         const capLike = {
           waitPageSession: async () => null,
@@ -251,35 +251,10 @@ async function joinMute(call, label, platform) {
             }
           } catch (e) { console.log('[daemon] stream capture:', e && e.message); }
         }
-        let greeted = false;
-        setInterval(async () => {
-          if (greeted) return;
-          try {
-            const r = await call('Runtime.evaluate', {
-              expression: `(()=>{const b=[...document.querySelectorAll('button')].find(x=>/^\d+$/.test((x.innerText||'').trim()));return b?Number((b.innerText||'').trim()):0})()`,
-              returnByValue: true,
-            });
-            const count = r && r.result ? Number(r.result.value) : 0;
-            if (count >= 2) {
-              greeted = true;
-              const agenda = [
-                'Здравствуйте, коллеги. Я Руководитель.',
-                'Рад вас видеть. Сегодня на повестке: метрики по вендорам до пятнадцатого декабря,',
-                'витрина конкурентов, шортлист вендоров, переговоры и утверждение акции.',
-                'Прошу отвечать по задачам в срок. Начинаем.'
-              ].join(' ');
-              await fetch(`${process.env.AVATAR_URL.replace(/\/+$/, '')}/api/speak`, {
-                method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: agenda }),
-              });
-              console.log('[daemon] greeting on participant join');
-            }
-          } catch (_) {}
-        }, 2000).unref?.();
-        setInterval(async () => {
-          try {
-            await call('Runtime.evaluate', { expression: `(()=>{const b=document.getElementById('btn-microphone-off');if(b)b.click();return !!b})()` });
-          } catch (_) {}
-        }, 3000).unref?.();
+        // no greeting in Dion: bot stays silent
+
+        // microphone intentionally left muted (no periodic clicks)
+
       } catch (e) {
         console.log('[daemon] avatar:', e && e.message);
       }

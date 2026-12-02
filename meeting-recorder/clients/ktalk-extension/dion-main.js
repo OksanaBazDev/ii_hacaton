@@ -109,7 +109,8 @@
 
   // --- состояние встречи ---
   let started = false;
-  let currentRoom = null;      // "dion-<slug>"
+  let currentRoom = null;      // "dion-<slug>-<session>"
+  const callSuffix = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   let eventInfo = null;        // {id, name, slug} из you_joined
   let ownSession = null;       // свой conf_user_session_id
   const sessions = new Map();  // session_id -> {key(user_id), name, email, post}
@@ -132,9 +133,9 @@
   const ownKey = () => (ownSession && sessions.get(ownSession) ? sessions.get(ownSession).key : null);
 
   function meetingRoom() {
-    if (eventInfo && eventInfo.slug) return "dion-" + eventInfo.slug;
+    if (eventInfo && eventInfo.slug) return "dion-" + eventInfo.slug + "-" + callSuffix;
     const m = /^\/event\/([^/?#]+)/.exec(location.pathname);
-    return m ? "dion-" + m[1] : null;
+    return m ? "dion-" + m[1] + "-" + callSuffix : null;
   }
 
   function ensureStarted() {
@@ -479,8 +480,9 @@
         // receiver.track есть и у sendonly-трансиверов (немой) — берём только реально принимающие
         for (const tr of pc.getTransceivers()) {
           const t = tr.receiver && tr.receiver.track;
-          const dir = tr.currentDirection || tr.direction;
-          if (t && t.kind === "audio" && t.readyState === "live" && /recv/.test(dir || "") && !tappedTracks.has(t.id)) tapTrack(t, "mixed");
+          // Dion may expose real remote audio on a sendonly transceiver;
+          // tap any live receiver audio track, not only recv/sendrecv.
+          if (t && t.kind === "audio" && t.readyState === "live" && !/screen|display|tab|system|вкладк|систем|экран/i.test(t.label || "") && !tappedTracks.has(t.id)) tapTrack(t, "mixed");
         }
       } catch (_) {}
     }

@@ -44,7 +44,7 @@ const hint  = document.getElementById('hint');
 if (clean && !sound) { badge.classList.add('hidden'); hint.classList.add('hidden'); }
 
 let ctx = null, analyser = null, current = null, queue = [], playing = false;
-let simli = null, simliReady = false, mode = 'photo';
+let simli = null, simliReady = false, simliStarting = false, mode = 'photo';
 
 function ensureAudio(){
   if (!ctx) {
@@ -59,10 +59,16 @@ function ensureAudio(){
   hint.classList.add('hidden');
   return ctx;
 }
-window.__avatarEnable = () => ensureAudio();
+window.__avatarEnable = () => { ensureAudio(); if (!simliReady && !simliStarting) initSimli(); };
 
-hint.addEventListener('click', () => ensureAudio());
-document.body.addEventListener('click', () => ensureAudio(), { once: true });
+hint.addEventListener('click', async () => {
+  await ensureAudio();
+  if (!simliReady) { try { if (simli) await simli.stop(); } catch (_) {} simli = null; simliStarting = false; initSimli(); }
+});
+document.body.addEventListener('click', async () => {
+  await ensureAudio();
+  if (!simliReady && !simliStarting) initSimli();
+}, { once: true });
 
 const data = new Uint8Array(256);
 function meter(){
@@ -93,6 +99,8 @@ window.addEventListener('error', (e) => report('window.error', e.message));
 window.addEventListener('unhandledrejection', (e) => report('unhandledrejection', e.reason));
 
 async function initSimli(){
+  if (simliStarting) return;
+  simliStarting = true;
   try {
     const info = await (await fetch('api/info')).json();
     mode = info.renderer;
@@ -111,11 +119,14 @@ async function initSimli(){
     simli = new mod.SimliClient(j.session_token, video, document.getElementById('simli-audio'), null, mod.LogLevel.WARN);
     simli.on('error', (e) => { simliReady = false; badge.textContent = 'Simli: ' + e; report('simli.event', e); });
     simli.on('stop', () => { simliReady = false; report('simli.event', 'stop'); });
-    await simli.start();
+    await Promise.race([
+      simli.start(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Simli start timeout')), 10000))
+    ]);
     simliReady = true;
     video.style.opacity = '1';
     try { video.muted = true; await video.play(); } catch (e) { report('video.play', String(e)); }
-    setTimeout(() => {
+    setInterval(() => {
       if (simliReady && (!video.videoWidth || video.readyState < 2)) {
         report('video', 'no frames after start');
         simliReady = false;
@@ -145,6 +156,7 @@ async function initSimli(){
       catch (e) { report('audio', 'click unlock failed: ' + e.message); }
     });
   } catch (e) {
+    simliStarting = false;
     const msg = (e && e.message ? e.message : String(e));
     report('initSimli', e);
     face.style.display = '';
@@ -157,6 +169,8 @@ async function initSimli(){
     }
     badge.textContent = 'Simli РЅРµРґРѕСЃС‚СѓРїРµРЅ вЂ” СЂРµР¶РёРј С„РѕС‚Рѕ (' + msg + ')';
     video.style.display = 'none';
+  } finally {
+    simliStarting = false;
   }
 }
 
@@ -209,7 +223,8 @@ function b64bytes(b64){
 }
 
 function connect(){
-  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  const wsPath = location.pathname.startsWith('/avatar/') ? '/avatar/ws' : '/ws';
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + wsPath);
   ws.onmessage = async (ev) => {
     const m = JSON.parse(ev.data);
     if (m.type === 'hello' || m.type === 'state'){

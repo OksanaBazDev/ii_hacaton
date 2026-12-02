@@ -17,6 +17,7 @@ import { logEvent } from '../db.ts'
 import { emit } from '../core/telemetry.ts'
 import { ensureTaskModel } from '../core/task-model.ts'
 import type { Protocol } from '../agent/tasks/protocol.ts'
+import { DION_ROOM_URL } from '../core/dion.ts'
 
 function ensureProtocolEvents(db: Db): void {
   db.exec(`CREATE TABLE IF NOT EXISTS protocol_event (
@@ -51,6 +52,8 @@ export interface ApplyProtocolResult {
   outboxId: string | null
   mailed: boolean
   mailError?: string
+  notified: number
+  notifyError?: string
 }
 
 export interface ApplyDeps {
@@ -164,11 +167,12 @@ export async function applyProtocol(db: Db, protocolId: string, tenantId: string
     const parsed = JSON.parse(meeting?.participants_json ?? '[]') as ({ email?: string; name?: string } | string)[]
     for (const item of parsed) {
       const direct = typeof item === 'string' ? '' : (item.email ?? '')
-      if (direct.includes('@')) { participants.push(direct); continue }
       const name = typeof item === 'string' ? item : (item.name ?? '')
-      if (!name) continue
-      const person = db.prepare('SELECT email FROM person WHERE name = ?').get(name) as { email: string } | undefined
-      if (person?.email?.includes('@')) participants.push(person.email)
+      if (name) {
+        const person = db.prepare('SELECT email FROM person WHERE name = ?').get(name) as { email: string } | undefined
+        if (person?.email?.includes('@')) { participants.push(person.email); continue }
+      }
+      if (direct.includes('@')) participants.push(direct)
     }
   } catch {
     participants = []
@@ -194,44 +198,51 @@ export async function applyProtocol(db: Db, protocolId: string, tenantId: string
   // Встречи из протокола → календарь (сценарий 5: «ставит задачи и встречи»)
   const meetings = (protocol.meetings ?? []).filter((m) => m.when && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(m.when)))
   const alreadyApplied = row.status === 'approved'
-  const creator = deps.createEvent ?? (process.env.CALENDAR_WRITE === '1'
-    ? async (input: { subject: string; start: string; end: string; body: string }) => {
-        const { CalendarEwsClient } = await import('../connectors/calendar-ews.ts')
-        return new CalendarEwsClient().createEvent(input)
-      }
-    : null)
+  const creator = deps.createEvent ?? (async (input: { subject: string; start: string; end: string; body: string; location?: string; attendees?: string[] }) => {
+    const { createEvent } = await import('../connectors/yandex.ts')
+    return createEvent({
+      summary: input.subject,
+      start: input.start,
+      end: input.end,
+      description: input.body,
+      location: input.location || DION_ROOM_URL,
+    })
+  })
 
   const createdEventIds: string[] = []
-  if (meetings.length > 0 && creator && !alreadyApplied) {
+  if (meetings.length > 0 && !alreadyApplied) {
     for (const meeting of meetings) {
       const start = String(meeting.when).slice(0, 16)
       const end = addMinutes(start, Number(meeting.durationMin) > 0 ? Number(meeting.durationMin) : 30)
       const location = String(meeting.location ?? '')
       const accessCode = String(meeting.accessCode ?? '')
-      const body = [meeting.quote, location ? `Подключиться: ${location}` : '', accessCode ? `Код доступа: ${accessCode}` : ''].filter(Boolean).join('\n')
+      const body = [meeting.quote, `Подключиться: ${location || DION_ROOM_URL}`, accessCode ? `Код доступа: ${accessCode}` : ''].filter(Boolean).join('\n')
       const attendees = Array.isArray(meeting.participants) ? meeting.participants.filter((x: unknown) => typeof x === 'string' && String(x).includes('@')) : []
+      let createdEvent: { id?: string; uid?: string } | undefined
       try {
-        const createdEvent = (await creator({ subject: meeting.title, start, end, body, location, attendees })) as
-          | { id?: string; uid?: string }
-          | undefined
+        createdEvent = (await creator({ subject: meeting.title, start, end, body, location: location || DION_ROOM_URL, attendees })) as { id?: string; uid?: string } | undefined
         eventsCreated++
         if (createdEvent?.id) createdEventIds.push(createdEvent.id)
+        emit(db, { type: 'protocol.event_created', entityType: 'protocol', entityId: protocolId, actor: 'agent', payload: { title: meeting.title, start, id: createdEvent?.id } })
+        logEvent(db, 'protocol.event_created', { type: 'protocol', id: protocolId }, { title: meeting.title, start, id: createdEvent?.id })
+      } catch (e) {
+        calendarErrors.push(e instanceof Error ? e.message : String(e))
+        logEvent(db, 'protocol.event_failed', { type: 'protocol', id: protocolId }, { title: meeting.title, start, error: e instanceof Error ? e.message : String(e) })
+      }
+      // Local Workplace event is created even if Yandex is temporarily unavailable.
+      try {
         db.prepare(
           `INSERT OR REPLACE INTO protocol_event(id, protocol_id, ews_id, subject, start_at, status, created_at)
            VALUES (?, ?, ?, ?, ?, 'created', ?)`,
         ).run(`${protocolId}:${start}`, protocolId, createdEvent?.id ?? null, meeting.title, start, now)
-        try {
-          db.prepare(
-            `INSERT OR REPLACE INTO calendar_event(id, tenant_id, uid, summary, start_at, end_at, categories, organizer, attendees, recurring, link, imported_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'protocol', ?, ?, 0, ?, ?)`,
-          ).run(
-            `cal:${protocolId}:${start}`, tenantId, createdEvent?.uid ?? createdEvent?.id ?? null, meeting.title,
-            new Date(`${start}:00+03:00`).toISOString(), new Date(`${end}:00+03:00`).toISOString(),
-            'Руководитель', attendees.join(', '), location || null, now,
-          )
-        } catch {}
-        emit(db, { type: 'protocol.event_created', entityType: 'protocol', entityId: protocolId, actor: 'agent', payload: { title: meeting.title, start, id: createdEvent?.id } })
-        logEvent(db, 'protocol.event_created', { type: 'protocol', id: protocolId }, { title: meeting.title, start, id: createdEvent?.id })
+        db.prepare(
+          `INSERT OR REPLACE INTO calendar_event(id, tenant_id, uid, summary, start_at, end_at, categories, organizer, attendees, recurring, link, imported_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'protocol', ?, ?, 0, ?, ?)`,
+        ).run(
+          `cal:${protocolId}:${start}`, tenantId, createdEvent?.uid ?? createdEvent?.id ?? null, meeting.title,
+          new Date(`${start}:00+03:00`).toISOString(), new Date(`${end}:00+03:00`).toISOString(),
+          'Руководитель', attendees.join(', '), DION_ROOM_URL, now,
+        )
       } catch (e) {
         calendarErrors.push(e instanceof Error ? e.message : String(e))
       }
@@ -249,7 +260,46 @@ export async function applyProtocol(db: Db, protocolId: string, tenantId: string
     logEvent(db, 'protocol.confluence_failed', { type: 'protocol', id: protocolId }, { error: e instanceof Error ? e.message : String(e) })
   }
 
-  return { protocolId, tasksCreated: created, tasksSkipped: skipped, eventsCreated, eventIds: createdEventIds, outboxId, mailed, mailError, confluence }
+  let notified = 0
+  let notifyError: string | undefined
+  if (sendMail && confluence?.url) {
+    // Письма подчинённым, на которых назначены задачи или встречи.
+    const owner = (db.prepare("SELECT name FROM person WHERE id = 'p01'").get() as { name: string } | undefined)?.name
+      ?? process.env.DEMO_OWNER_NAME ?? 'Иван Петров'
+    const byName = new Map<string, { name: string; email: string; tasks: typeof protocol.tasks; meetings: typeof protocol.meetings }>()
+    const add = (name: string | null | undefined, kind: 'task' | 'meeting', item: (typeof protocol.tasks)[number] | (typeof protocol.meetings)[number]) => {
+      const clean = String(name ?? '').trim()
+      if (!clean || clean === owner) return
+      const person = db.prepare('SELECT name, email FROM person WHERE name = ?').get(clean) as { name: string; email: string | null } | undefined
+      if (!person?.email?.includes('@')) return
+      const entry = byName.get(person.name) ?? { name: person.name, email: person.email, tasks: [], meetings: [] }
+      if (kind === 'task') entry.tasks.push(item as (typeof protocol.tasks)[number])
+      else entry.meetings.push(item as (typeof protocol.meetings)[number])
+      byName.set(person.name, entry)
+    }
+    for (const task of protocol.tasks) add(task.assignee, 'task', task)
+    for (const meeting of protocol.meetings) for (const participant of meeting.participants ?? []) add(participant, 'meeting', meeting)
+    for (const entry of byName.values()) {
+      try {
+        await sendMail({
+          to: entry.email,
+          subject: 'Протокол встречи: задачи и встречи',
+          body: [
+            `${entry.name}, по итогам встречи на вас назначены:`,
+            '',
+            ...entry.tasks.map((t) => `• Задача: ${t.title}${t.due ? ` — срок ${t.due}` : ''}`),
+            ...entry.meetings.map((m) => `• Встреча: ${m.title}${m.when ? ` — ${m.when}` : ''}`),
+            '',
+            `Протокол: ${confluence.url}`,
+          ].join('\n'),
+        })
+        notified++
+      } catch (e) {
+        notifyError = e instanceof Error ? e.message : String(e)
+      }
+    }
+  }
+  return { protocolId, tasksCreated: created, tasksSkipped: skipped, eventsCreated, eventIds: createdEventIds, outboxId, mailed, mailError, notified, notifyError, confluence }
 }
 
 

@@ -11,10 +11,21 @@
       if (window.__mrAvatarInit) await window.__mrAvatarInit();
     } catch (_) {}
     const ctx = window.__mrAvatarCtx || new (window.AudioContext || window.webkitAudioContext)();
-    const dest = window.__mrAvatarDest || ctx.createMediaStreamDestination();
+    let dest = window.__mrAvatarDest;
+    if (!dest || !dest.stream.getAudioTracks()[0] || dest.stream.getAudioTracks()[0].readyState === 'ended') {
+      dest = ctx.createMediaStreamDestination();
+    }
     window.__mrAvatarCtx = ctx;
     window.__mrAvatarDest = dest;
     const stream = new MediaStream([dest.stream.getAudioTracks()[0]]);
+    if (constraints.video) {
+      try {
+        const videoOnly = await original({ ...constraints, audio: false });
+        for (const track of videoOnly.getVideoTracks()) stream.addTrack(track);
+      } catch (e) {
+        console.warn('mic-inject: video track unavailable', e && e.message);
+      }
+    }
     window.__mrMicStream = stream;
     return stream;
   };

@@ -6,6 +6,7 @@
   if (!isDion && !window.__mrAvatarTest) return;
   window.__mrAvatar = true;
 
+  const MR_AUDIO_ONLY = true;
   const pcs = window.__mrDionPcs || [];
   const Orig = window.RTCPeerConnection;
   if (!Orig) return;
@@ -63,8 +64,19 @@
   }
 
   function ensureAudio() {
+    if (window.__mrAvatarCtx && window.__mrAvatarDest && window.__mrAvatarCtx.state !== 'closed') {
+      audioCtx = window.__mrAvatarCtx;
+      dest = window.__mrAvatarDest;
+      const current = dest.stream.getAudioTracks()[0];
+      if (current && current.readyState !== 'ended') { audioTrack = current; return; }
+      dest = audioCtx.createMediaStreamDestination();
+      window.__mrAvatarDest = dest;
+      audioTrack = dest.stream.getAudioTracks()[0];
+      audioTrack.enabled = false;
+      return;
+    }
     if (audioCtx && audioCtx.state !== 'closed' && audioTrack && audioTrack.readyState !== 'ended') return;
-    try { if (audioCtx) audioCtx.close(); } catch (_) {}
+    try { if (audioCtx && audioCtx.state !== 'closed') audioCtx.close(); } catch (_) {}
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     dest = audioCtx.createMediaStreamDestination();
     window.__mrAvatarCtx = audioCtx;
@@ -94,6 +106,12 @@
   }
 
   async function attachTracks(force = false) {
+    if (MR_AUDIO_ONLY) {
+      ready = true;
+      diag.attached = true;
+      logDiag('audio-only', '');
+      return;
+    }
     if ((ready && !force) || !videoTrack || !audioTrack) return;
     const pc = findPc();
     if (!pc) throw new Error('нет RTCPeerConnection');

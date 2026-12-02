@@ -200,8 +200,14 @@ export function ensureProtocolTable(db: Db): void {
     payload    TEXT NOT NULL,
     status     TEXT NOT NULL DEFAULT 'proposed',
     created_at TEXT NOT NULL,
+    protocol_no INTEGER,
     UNIQUE (meeting_id)
   )`)
+  // Migration for existing DBs and stable human numbering by creation order.
+  try { db.exec('ALTER TABLE protocol ADD COLUMN protocol_no INTEGER') } catch {}
+  db.exec(`UPDATE protocol SET protocol_no = (
+    SELECT COUNT(*) FROM protocol p2 WHERE p2.created_at <= protocol.created_at
+  ) WHERE protocol_no IS NULL`)
 }
 
 export async function runProtocol(
@@ -248,11 +254,12 @@ export async function runProtocol(
 
   ensureProtocolTable(db)
   const id = `protocol:${createHash('sha1').update(meetingId).digest('hex').slice(0, 16)}`
+  const nextNo = (db.prepare('SELECT COALESCE(MAX(protocol_no), 0) + 1 AS n FROM protocol').get() as { n: number }).n
   db.prepare(
-    `INSERT INTO protocol(id, meeting_id, tenant_id, summary, payload, status, created_at)
-     VALUES (?, ?, ?, ?, ?, 'proposed', ?)
+    `INSERT INTO protocol(id, meeting_id, tenant_id, summary, payload, status, created_at, protocol_no)
+     VALUES (?, ?, ?, ?, ?, 'proposed', ?, ?)
      ON CONFLICT(meeting_id) DO UPDATE SET summary = excluded.summary, payload = excluded.payload`,
-  ).run(id, meetingId, opts.tenantId, merged.summary, JSON.stringify(merged), new Date().toISOString())
+  ).run(id, meetingId, opts.tenantId, merged.summary, JSON.stringify(merged), new Date().toISOString(), nextNo)
 
   logEvent(db, 'protocol.created', { type: 'meeting', id: meetingId }, {
     chunks: chunks.length, decisions: merged.decisions.length, tasks: merged.tasks.length, dropped,

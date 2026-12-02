@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { Db } from './db.ts'
+import { prettyMeetingTitle } from './core/titles.ts'
 import { logEvent, setMeta, ensureVecDim } from './db.ts'
 import { attributeMeeting, calendarMatchForMeeting } from './attribution.ts'
 import { readParticipants } from './participants.ts'
@@ -61,7 +62,7 @@ export async function importMeeting(
   const raw = existsSync(metaPath) ? JSON.parse(readFileSync(metaPath, 'utf8')) : {}
   const meeting = raw.meeting ?? raw
   const id: string = meeting.id ?? createHash('sha1').update(folder).digest('hex').slice(0, 16)
-  const title: string | undefined = meeting.title
+  const title: string | undefined = prettyMeetingTitle(meeting.title ?? '')
   const platform: string | undefined = meeting.detection?.trigger ?? meeting.platform
   const participants = readParticipants(folder)
   const domains = [...new Set(participants.map((p) => p.domain).filter((d): d is string => Boolean(d)))]
@@ -162,14 +163,16 @@ export async function importMeeting(
     segments.forEach((s, idx) => {
       const sid = `${id}:${idx}`
       const rawSpeaker = s.speaker ?? 'unknown'
-      const pid = rawSpeaker === 'Вы'
+      let pid = rawSpeaker === 'Вы'
         ? (speakerToPerson.get('Вы') ?? 'self')
         : (speakerToPerson.get(rawSpeaker)
           ?? resolvePerson(db, { displayName: rawSpeaker, tenantId, source: 'segment' }))
+      // Неизвестный/сам спикер не должен ронять импорт по FOREIGN KEY.
+      if (pid === 'self' || !db.prepare('SELECT 1 FROM person WHERE id = ?').get(pid)) pid = null
       const isNew = !existsSegment.get(sid)
       insertSegment.run(sid, id, idx, s.start_sec, s.end_sec, rawSpeaker, pid, s.text)
       if (isNew) newIds.push(sid)
-      if (pid !== 'self' && !speakers.has(pid)) {
+      if (pid && !speakers.has(pid)) {
         speakers.add(pid)
         insertContact.run(`${id}:contact:${pid}`, pid, id, meeting.started_at ?? new Date().toISOString(),
           meeting.detection?.trigger ?? 'meeting', title ?? null)

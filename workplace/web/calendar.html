@@ -48,7 +48,8 @@ const ORIGIN = location.origin
 const TENANT = 'work'
 const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь']
 const WD = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс']
-const state = { view: 'week', anchor: new Date(2026, 10, 28), events: [] }
+const DEMO_TODAY = new Date(2026, 11, 1) // 1 декабря 2026
+const state = { view: 'month', anchor: DEMO_TODAY, events: [] }
 const $ = (id) => document.getElementById(id)
 const pad = (n) => String(n).padStart(2, '0')
 const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`
@@ -66,7 +67,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&
 async function load() {
   const {from,to} = range()
   const url = `${ORIGIN}/api/calendar/events?tenant=${TENANT}&from=${ymd(from)}&to=${ymd(to)}`
-  const r = await fetch(url, { credentials: 'same-origin' })
+  const r = await fetch(url, { credentials: 'same-origin', cache: 'no-store' })
   const data = await r.json()
   if (!Array.isArray(data)) throw new Error(data.error || 'не удалось загрузить события')
   state.events = data
@@ -93,7 +94,7 @@ function draw() {
 function drawMonth() {
   const first = new Date(state.anchor.getFullYear(), state.anchor.getMonth(), 1)
   const start = startOfWeek(first)
-  const today = new Date()
+  const today = DEMO_TODAY
   let html = '<div class="weekdays">' + WD.map(d => `<div>${d}</div>`).join('') + '</div><div class="grid">'
   for (let i=0;i<42;i++) {
     const d = addDays(start, i)
@@ -108,7 +109,7 @@ function drawMonth() {
 }
 function drawWeek() {
   const start = startOfWeek(state.anchor)
-  const today = new Date()
+  const today = DEMO_TODAY
   let html = '<div class="weekdays">' + WD.map((d,i) => `<div>${d} ${pad(addDays(start,i).getDate())}</div>`).join('') + '</div><div class="week">'
   for (let i=0;i<7;i++) {
     const d = addDays(start,i); const key = ymd(d)
@@ -132,7 +133,7 @@ window.openEvent = (idx) => {
 }
 $('prev').onclick = () => { state.anchor = state.view === 'month' ? new Date(state.anchor.getFullYear(), state.anchor.getMonth()-1, 1) : addDays(state.anchor,-7); load() }
 $('next').onclick = () => { state.anchor = state.view === 'month' ? new Date(state.anchor.getFullYear(), state.anchor.getMonth()+1, 1) : addDays(state.anchor,7); load() }
-$('today').onclick = () => { state.anchor = new Date(2026, 10, 28); load() }
+$('today').onclick = () => { state.anchor = new Date(); load() }
 $('v-week').onclick = () => { state.view = 'week'; load() }
 $('v-month').onclick = () => { state.view = 'month'; load() }
 load().catch(e => { $('content').innerHTML = `<div class="detail">Ошибка календаря: ${esc(e.message)}</div>` })

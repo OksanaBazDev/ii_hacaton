@@ -8,14 +8,22 @@
 // END_MODULE_CONTRACT
 
 import type { Db } from '../db.ts'
+import { demoToday } from '../core/demo-date.ts'
+import { prettyMeetingTitle } from '../core/titles.ts'
+import { syncMailbox } from '../core/mail-sync.ts'
+import { todaySnapshot, renderToday } from '../core/today.ts'
+import { createMeetingFromEmail } from '../core/email-meeting.ts'
+import { applyDayPlan } from '../core/plan-approval.ts'
+import { DION_ROOM_URL, DION_ACCESS_CODE } from '../core/dion.ts'
+import { createEvent as createYandexEvent, sendMail as sendYandexMail } from '../connectors/yandex.ts'
 import { logEvent } from '../db.ts'
 import { buildDigest, parseCallback } from '../agent/tasks/digest.ts'
 import { parseDigestChoices, parseDigestState, renderDigestState, type DigestState } from '../agent/tasks/digest-state.ts'
 import { readFileSync } from 'node:fs'
 import { buildDayPlan, isProtectedEvent, protectedFromEvents, type PlanTask, type PlanEvent } from '../agent/tasks/day-plan.ts'
 import { eventsForDay } from '../ingest/calendar-store.ts'
-import { loadHooks } from '../core/hooks.ts'
 import { applyProtocol } from '../tasks/from-protocol.ts'
+import { sendProtocolApproval, handleProtocolItemCallback, handleProtocolApproveAll } from './protocol-approval.ts'
 import type { Protocol } from '../agent/tasks/protocol.ts'
 import { chatWithAgent } from '../agent/chat.ts'
 import { transcribeToText } from '../agent/voice.ts'
@@ -45,13 +53,14 @@ interface DecisionRow {
   action: string
   reason: string
   subject: string
+  assignee?: string | null
   meta?: string | null
   category?: string | null
 }
 
 export function pendingDecisions(db: Db, tenantId: string, limit = 5): DecisionRow[] {
   return db.prepare(
-    `SELECT d.id, d.action, d.reason, s.subject, s.meta
+    `SELECT d.id, d.action, d.reason, d.assignee, s.subject, s.meta
      FROM triage_decision d JOIN source_signal s ON s.id = d.signal_id
      WHERE d.tenant_id = ? AND d.status = 'proposed'
      ORDER BY s.received_at DESC LIMIT ?`,
@@ -95,7 +104,7 @@ export function meetingContext(db: Db, tenantId: string, events: PlanEvent[]): s
 export function buildDigestForTenant(db: Db, tenantId: string, date: string) {
   const allEvents: PlanEvent[] = eventsForDay(db, tenantId, date).map((e) => ({
     uid: e.uid,
-    summary: e.summary,
+    summary: prettyMeetingTitle(e.summary),
     start: e.start,
     end: e.end,
     categories: e.categories,
@@ -104,6 +113,8 @@ export function buildDigestForTenant(db: Db, tenantId: string, date: string) {
   const protectedBlocks = protectedFromEvents(allEvents)
   const events = allEvents.filter((e) => !isProtectedEvent(e))
   const plan = buildDayPlan({ date, tasks: todayTasks(db, tenantId), events, protectedBlocks })
+  // Tasks are shown in the lower "Мои задачи" block; keep time blocks for meetings only.
+  plan.blocks = plan.blocks.filter((block) => block.kind !== 'задача')
   const rawDecisions = pendingDecisions(db, tenantId, 20)
   const seenDecisions = new Set<string>()
   const decisions = rawDecisions.filter((d) => {
@@ -118,26 +129,27 @@ export function buildDigestForTenant(db: Db, tenantId: string, date: string) {
       summary: `${plan.summary}, решений ${decisions.length}`,
       blocks: plan.blocks.filter((b) => !isProtectedEvent({ summary: b.title } as PlanEvent)),
     },
-    decisions: decisions.map((d) => ({ id: d.id, action: d.action, subject: d.subject, reason: d.reason, category: d.category ?? undefined })),
+    decisions: decisions.map((d) => ({ id: d.id, action: d.action, subject: d.subject, reason: d.reason, assignee: d.assignee ?? undefined, category: d.category ?? undefined })),
   })
   const ownerName = (db.prepare("SELECT name FROM person WHERE id = 'p01'").get() as { name: string } | undefined)?.name
     ?? process.env.DEMO_OWNER_NAME
     ?? 'Иван Петров'
   const deadlineRows = db.prepare(
-    `SELECT title, due, status FROM task
+    `SELECT title, due, status, assignee_name FROM task
      WHERE tenant_id = ? AND status NOT IN ('done','cancelled') AND due IS NOT NULL
-       AND (assignee_name = ? OR assignee = ?) AND substr(due, 1, 10) <= ?
-     ORDER BY due ASC LIMIT 20`,
-  ).all(tenantId, ownerName, ownerName, date.slice(0, 10)) as { title: string; due: string; status: string }[]
+       AND substr(due, 1, 10) <= ?
+     ORDER BY due ASC, title ASC LIMIT 20`,
+  ).all(tenantId, date.slice(0, 10)) as { title: string; due: string; status: string; assignee_name: string | null }[]
   const overdueRows = deadlineRows.filter((t) => t.due.slice(0, 10) < date.slice(0, 10))
   const todayRows = deadlineRows.filter((t) => t.due.slice(0, 10) === date.slice(0, 10))
-  const fmtTask = (t: { title: string; due: string; status: string }) => `• ${t.title} — до ${t.due.slice(8, 10)}.${t.due.slice(5, 7)} (${t.status})`
+  todayRows.sort((a, b) => Number(a.assignee_name !== ownerName) - Number(b.assignee_name !== ownerName))
+  const fmtTask = (t: { title: string; due: string; status: string; assignee_name?: string | null }) => `• ${t.title}${t.assignee_name ? ` — ${t.assignee_name}` : ''} — до ${t.due.slice(8, 10)}.${t.due.slice(5, 7)} (${t.status})`
   const deadlineBlock = overdueRows.length || todayRows.length
     ? [
         overdueRows.length ? `**Просрочено:**\n${overdueRows.map(fmtTask).join('\n')}` : '',
-        todayRows.length ? `**Сегодня:**\n${todayRows.map(fmtTask).join('\n')}` : '',
+        todayRows.length ? `**Мои задачи на сегодня:**\n${todayRows.map(fmtTask).join('\n')}` : '',
       ].filter(Boolean).join('\n\n')
-    : `**Задачи:**\nНа сегодня задач нет.`
+    : `**Мои задачи:**\nУ вас на сегодня задач нет.`
   const protectedEvents = allEvents.filter((e) => isProtectedEvent(e))
   const tzFormat = (iso: string) => new Intl.DateTimeFormat('ru-RU', {
     hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow',
@@ -176,12 +188,12 @@ export async function sendDigest(
   logEvent(db, 'telegram.digest_sent', { type: 'tenant', id: opts.tenantId }, { messageId: sent.message_id })
   // Кнопка «✅ Утвердить всё»: callback_data требует id сообщения, поэтому добавляем её
   // отдельной правкой разметки сразу после отправки (текст не трогаем).
-  if (message.keyboard.length > 0) {
+  {
     try {
       await client.editMessageReplyMarkup(opts.chatId, sent.message_id, {
         inline_keyboard: [
           ...message.keyboard,
-          [{ text: '✅ Утвердить всё', callback_data: `approveall:${sent.message_id}` }],
+          [{ text: '✅ Утвердить план', callback_data: `approveplan:${date}` }],
         ],
       })
     } catch (e) {
@@ -219,31 +231,72 @@ function matchAssignee(db: Db, text: string): { id: string; name: string } | nul
 }
 // END_METHOD_matchAssignee
 
-export function applyDecision(db: Db, decisionId: string, tenantId: string, approve: boolean): string | null {
+export function applyDecision(
+  db: Db,
+  decisionId: string,
+  tenantId: string,
+  approve: boolean,
+  notify: (input: { to: string; subject: string; body: string }) => unknown = sendYandexMail,
+): string | null {
   const decision = db.prepare('SELECT * FROM triage_decision WHERE id = ?').get(decisionId) as
-    | { id: string; action: string; reason: string; status: string }
+    | { id: string; action: string; reason: string; assignee: string | null; status: string }
     | undefined
   if (!decision) return null
   if (decision.status !== 'proposed') return `уже обработано: ${decision.status}`
 
+  let mailMeeting: ReturnType<typeof createMeetingFromEmail> = null
+  let delegatedTask: { title: string; assigneeName: string; assigneeEmail: string | null } | null = null
   db.transaction(() => {
     db.prepare("UPDATE triage_decision SET status = ? WHERE id = ?")
       .run(approve ? 'approved' : 'rejected', decisionId)
+    if (approve) mailMeeting = createMeetingFromEmail(db, decisionId, tenantId)
     if (approve && decision.action === 'делегировать') {
       const now = new Date().toISOString()
       const signal = db.prepare(
         'SELECT subject FROM source_signal s JOIN triage_decision d ON d.signal_id = s.id WHERE d.id = ?',
       ).get(decisionId) as { subject: string } | undefined
       const taskId = `task:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
-      // Исполнитель из текста решения: «передать Ольге Смирновой» → Ольга Смирнова.
-      const assignee = matchAssignee(db, `${decision.reason} ${signal?.subject ?? ''}`)
+      // Сначала берём исполнителя, выбранного правилом, затем ищем его в тексте.
+      const personById = decision.assignee
+        ? db.prepare('SELECT id, name, email FROM person WHERE id = ? OR name = ? LIMIT 1').get(decision.assignee, decision.assignee) as { id: string; name: string; email: string | null } | undefined
+        : undefined
+      const fallback = matchAssignee(db, `${decision.reason} ${signal?.subject ?? ''}`)
+      const assignee = personById ?? fallback
       db.prepare(
         `INSERT INTO task(id, tenant_id, title, description, status, priority, assignee, assignee_name, created_at, updated_at)
          VALUES (?, ?, ?, ?, 'open', 'normal', ?, ?, ?, ?)`,
       ).run(taskId, tenantId, signal?.subject ?? 'Задача из триажа', `${decision.reason}\n\ntriage:${decisionId}`,
         assignee?.id ?? null, assignee?.name ?? null, now, now)
+      if (assignee) {
+        const email = 'email' in assignee ? assignee.email : null
+        delegatedTask = { title: signal?.subject ?? 'Задача из триажа', assigneeName: assignee.name, assigneeEmail: email ?? null }
+      }
     }
   })()
+  if (approve && delegatedTask?.assigneeEmail) {
+    try {
+      notify({
+        to: delegatedTask.assigneeEmail,
+        subject: `Новая задача: ${delegatedTask.title}`,
+        body: `${delegatedTask.assigneeName}, вам назначена задача.\n\n${delegatedTask.title}\n\nЗадача создана после утверждения плана руководителя.`,
+      })
+    } catch (e) {
+      logEvent(db, 'triage.task_mail_failed', { type: 'task', id: decisionId }, { error: e instanceof Error ? e.message : String(e) })
+    }
+  }
+  if (approve && mailMeeting) {
+    try {
+      createYandexEvent({
+        summary: mailMeeting.title,
+        start: mailMeeting.start,
+        end: mailMeeting.end,
+        description: `Встреча создана из письма\nПодключиться: ${DION_ROOM_URL}\nКод доступа: ${DION_ACCESS_CODE}`,
+        location: DION_ROOM_URL,
+      })
+    } catch (e) {
+      console.warn('mail meeting Yandex:', e instanceof Error ? e.message : String(e))
+    }
+  }
   return approve ? 'принято' : 'отклонено'
 }
 
@@ -252,59 +305,7 @@ export async function sendProtocol(
   client: TelegramClient,
   opts: { protocolId: string; chatId: string | number },
 ): Promise<{ messageId: number }> {
-  const row = db.prepare('SELECT summary, payload, meeting_id FROM protocol WHERE id = ?').get(opts.protocolId) as
-    | { summary: string; payload: string; meeting_id: string }
-    | undefined
-  if (!row) throw new Error(`протокол не найден: ${opts.protocolId}`)
-  const protocol = JSON.parse(row.payload) as Protocol
-  const text = [
-    'Протокол встречи',
-    row.summary,
-    '',
-    'Решения:',
-    ...protocol.decisions.slice(0, 20).map((d) => `- ${d.text}`),
-    '',
-    'Задачи:',
-    ...protocol.tasks.slice(0, 20).map((t) => `- ${t.title}${t.assignee ? ` — ${t.assignee}` : ''}`),
-  ].join('\n')
-  const replyMarkup = { inline_keyboard: [[{ text: '✅ Утвердить протокол', callback_data: `protocol:${opts.protocolId}` }, { text: '❌ Отклонить', callback_data: `protocolreject:${opts.protocolId}` }]] }
-  const sentences = String(row.summary ?? '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .split(/(?<=[.!?])\s+/)
-    .filter(Boolean)
-  const summaryShort = sentences.slice(0, 6).join(' ').slice(0, 700)
-  const esc = (value: string) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const caption = [
-    `<b>Протокол встречи ${esc(row.meeting_id.slice(0, 8))}</b>`,
-    '',
-    '<b>Кратко</b>',
-    esc(summaryShort),
-    '',
-    `<b>Решений:</b> ${protocol.decisions?.length ?? 0} · <b>Задач:</b> ${protocol.tasks?.length ?? 0}`,
-    '',
-    'Полный текст — в PDF.',
-  ].join('\n').slice(0, 950)
-  const safeId = opts.protocolId.replace(/[^a-zA-Z0-9_-]/g, '_')
-  const filePath = `/tmp/protocol-${safeId}.pdf`
-  try {
-    const { execFileSync } = await import('node:child_process')
-    const jsonPath = `/tmp/protocol-${safeId}.json`
-    writeFileSync(jsonPath, JSON.stringify({
-      summary: row.summary,
-      decisions: protocol.decisions ?? [],
-      tasks: protocol.tasks ?? [],
-      meetings: protocol.meetings ?? [],
-    }), 'utf8')
-    execFileSync('python3', ['vendor/protocol_pdf.py', jsonPath, filePath], { encoding: 'utf8', timeout: 60_000 })
-    const pdf = readFileSync(filePath)
-    const sent = await client.sendDocumentBuffer(opts.chatId, pdf, `protocol-${safeId}.pdf`, { caption, replyMarkup, parseMode: 'HTML' })
-    return { messageId: sent.message_id }
-  } catch (e) {
-    logEvent(db, 'protocol.pdf_failed', { type: 'protocol', id: opts.protocolId }, { error: e instanceof Error ? e.message : String(e) })
-    const sent = await client.sendMessage(opts.chatId, text.slice(0, 3500), { replyMarkup })
-    return { messageId: sent.message_id }
-  }
+  return sendProtocolApproval(db, client, opts)
 }
 
 async function sendFollowupMessage(
@@ -578,10 +579,25 @@ export async function handleUpdate(
 ): Promise<void> {
   if (update.callback_query) {
     const data = update.callback_query.data ?? ''
-    if (data.startsWith('hook:')) {
-      const [, hookId, enabled] = data.split(':')
-      db.prepare('UPDATE hook SET enabled = ? WHERE id = ?').run(enabled === '1' ? 1 : 0, hookId)
+    if (data.startsWith('pi:')) {
+      const message = update.callback_query.message
+      if (message) {
+        await handleProtocolItemCallback(db, client, {
+          data, chatId: message.chat.id, messageId: message.message_id, tenantId: opts.tenantId,
+        })
+      }
       await client.answerCallbackQuery(update.callback_query.id, 'сохранено')
+      return
+    }
+    if (data.startsWith('protoall:')) {
+      const message = update.callback_query.message
+      if (message) {
+        await handleProtocolApproveAll(db, client, {
+          short: data.slice('protoall:'.length), chatId: message.chat.id,
+          messageId: message.message_id, tenantId: opts.tenantId,
+        })
+      }
+      await client.answerCallbackQuery(update.callback_query.id, 'утверждено')
       return
     }
     if (data.startsWith('followup:')) {
@@ -667,6 +683,7 @@ export async function handleUpdate(
           applied.mailed ? 'Письмо отправлено в Яндекс' : 'Письмо сохранено черновиком',
           applied.mailError ? `Ошибка почты: ${applied.mailError}` : '',
           applied.eventsCreated ? `Встреч создано: ${applied.eventsCreated}` : '',
+          applied.notified ? `Писем подчинённым: ${applied.notified}` : '',
           applied.confluence?.url ? `Confluence: ${applied.confluence.url}` : '',
         ].filter(Boolean)
         if (message) await client.editMessageText(message.chat.id, message.message_id, lines.join('\n'))
@@ -677,6 +694,34 @@ export async function handleUpdate(
       return
     }
     const callbackMessage = update.callback_query.message
+    if (data.startsWith('approveplan:')) {
+      const planDate = data.slice('approveplan:'.length)
+      let approvedDecisions = 0
+      if (callbackMessage) {
+        const state = loadDigestState(db, callbackMessage.message_id)
+        if (state) {
+          const choices = loadDigestChoices(db, callbackMessage.message_id)
+          const remaining = state.items.filter((item) => typeof choices[item.id] !== 'boolean')
+          for (const item of remaining) {
+            if (applyDecision(db, item.id, state.tenantId || opts.tenantId, true) === 'принято') approvedDecisions++
+            choices[item.id] = true
+          }
+          setSetting(db, `digest:choices:${callbackMessage.message_id}`, JSON.stringify(choices))
+        }
+      }
+      try {
+        const result = await applyDayPlan(db, planDate, opts.tenantId)
+        if (callbackMessage) {
+          await client.editMessageText(callbackMessage.chat.id, callbackMessage.message_id,
+            `План на ${planDate} утверждён.\nРешений утверждено: ${approvedDecisions}.\nВстреч создано: ${result.meetingsCreated}, пропущено: ${result.meetingsSkipped}.\nЗадач создано: ${result.tasksCreated}, пропущено: ${result.tasksSkipped}.\nЗащищённых блоков: ${result.protectedCreated}, пропущено: ${result.protectedSkipped}.`,
+            { replyMarkup: { inline_keyboard: [] } }).catch(() => {})
+        }
+        await client.answerCallbackQuery(update.callback_query.id, 'план утверждён')
+      } catch (e) {
+        await client.answerCallbackQuery(update.callback_query.id, e instanceof Error ? e.message : 'ошибка')
+      }
+      return
+    }
     if (data.startsWith('approveall:')) {
       const messageId = Number(data.slice('approveall:'.length))
       if (!callbackMessage || !Number.isFinite(messageId)) {
@@ -781,6 +826,34 @@ export async function handleUpdate(
     }
     return
   }
+  if (text?.startsWith('/bind ')) {
+    const target = text.slice('/bind '.length).trim()
+    const tenantRow = db.prepare('SELECT id, name FROM tenant WHERE id = ?').get(target) as { id: string; name: string } | undefined
+    if (!tenantRow) {
+      await client.sendMessage(update.message!.chat.id, `Неизвестный профиль: ${target}`)
+      return
+    }
+    setSetting(db, `tenant_chat:${tenantRow.id}`, String(update.message!.chat.id))
+    db.prepare('DELETE FROM app_setting WHERE key = ?').run(`tenant_override:${update.message!.chat.id}`)
+    await client.sendMessage(update.message!.chat.id, `Этот чат привязан к профилю «${tenantRow.name}» (${tenantRow.id}).`)
+    return
+  }
+  if (text?.startsWith('/tenant ')) {
+    const target = text.slice('/tenant '.length).trim()
+    if (target === 'auto' || target === 'off') {
+      db.prepare('DELETE FROM app_setting WHERE key = ?').run(`tenant_override:${update.message!.chat.id}`)
+      await client.sendMessage(update.message!.chat.id, 'Переключение профиля снято.')
+      return
+    }
+    const tenantRow = db.prepare('SELECT id, name FROM tenant WHERE id = ?').get(target) as { id: string; name: string } | undefined
+    if (!tenantRow) {
+      await client.sendMessage(update.message!.chat.id, `Неизвестный профиль: ${target}`)
+      return
+    }
+    setSetting(db, `tenant_override:${update.message!.chat.id}`, tenantRow.id)
+    await client.sendMessage(update.message!.chat.id, `Переключился на профиль «${tenantRow.name}» (${tenantRow.id}).`)
+    return
+  }
   if (text === '/start') {
     setSetting(db, 'bot:last_start_chat', String(update.message!.chat.id))
     logEvent(db, 'telegram.start', { type: 'chat', id: String(update.message!.chat.id) }, {})
@@ -788,16 +861,15 @@ export async function handleUpdate(
     return
   }
   if (text === '/digest') {
-    await sendDigest(db, client, { tenantId: opts.tenantId, chatId: update.message!.chat.id, date: process.env.DEMO_TODAY || undefined })
+    await sendDigest(db, client, { tenantId: opts.tenantId, chatId: update.message!.chat.id, date: demoToday() })
     return
   }
   if (text === '/help') {
     await client.sendMessage(
       update.message!.chat.id,
       'Я присылаю план дня и решения, которые ждут только вас. Кнопки ✅/❌ под сообщением сохраняют решение.\n\n' +
-      'Команды: /digest — план, /tasks — задачи, /today — встречи, /protocols — протоколы, /protocol_status — сводка по протоколу, /protocol — утвердить протокол, ' +
-      '/decisions — очередь решений, /team — просрочки команды, /stats — экономия, /person Имя — сводка по сотруднику, /remember текст — запомнить указание, ' +
-      '/say текст — озвучить аватаром, /avatar — состояние аватара.\n\n' +
+      'Команды: /digest — план, /tasks — задачи, /today — встречи, /mail — разобрать почту, /protocols — протоколы, /protocol — утвердить протокол, ' +
+      '/decisions — очередь решений, /team — просрочки команды, /stats — экономия, /person Имя — сводка по сотруднику, /remember текст — запомнить указание, /help — справка.\n\n' +
       'Можно просто написать мне задачу или вопрос — отвечу и, если нужно, создам задачу. Голосовые и файлы тоже принимаю.'
     )
     return
@@ -837,18 +909,10 @@ export async function handleUpdate(
     await client.sendMessage(update.message!.chat.id, lines.join('\n'))
     return
   }
-  if (text === '/hooks') {    const hooks = loadHooks(db)
-    const body = hooks.length
-      ? hooks.map((h) => `• ${h.id} — ${h.name} — ${h.enabled ? 'включен' : 'выключен'}`).join('\n')
-      : 'хуков нет'
-    const keyboard = hooks.slice(0, 10).map((h) => [{ text: `${h.enabled ? '⏸' : '▶️'} ${h.name}`, callback_data: `hook:${h.id}:${h.enabled ? 0 : 1}` }])
-    await client.sendMessage(update.message!.chat.id, `Хуки:\n${body}`, { replyMarkup: { inline_keyboard: keyboard } })
-    return
-  }
   if (text === '/protocol' || text?.startsWith('/protocol ')) {
     let protocolId = text.slice('/protocol'.length).trim()
     if (!protocolId) {
-      const row = db.prepare("SELECT id FROM protocol WHERE tenant_id = ? AND status = 'proposed' ORDER BY created_at DESC LIMIT 1")
+      const row = db.prepare("SELECT id FROM protocol WHERE tenant_id = ? AND status = 'proposed' ORDER BY created_at ASC LIMIT 1")
         .get(opts.tenantId) as { id: string } | undefined
       protocolId = row?.id ?? ''
     }
@@ -920,7 +984,7 @@ export async function handleUpdate(
   }
   if (text === '/team' || text === '/team_deadlines') {
     const owner = (db.prepare("SELECT name FROM person WHERE id = 'p01'").get() as { name: string } | undefined)?.name ?? 'Иван Петров'
-    const date = process.env.DEMO_TODAY || new Date().toISOString().slice(0, 10)
+    const date = demoToday()
     const rows = db.prepare(
       `SELECT assignee_name, title, due FROM task
        WHERE tenant_id = ? AND status NOT IN ('done','cancelled') AND due IS NOT NULL
@@ -950,26 +1014,50 @@ export async function handleUpdate(
     await client.sendMessage(update.message!.chat.id, `Задачи:\n${body}`)
     return
   }
+  if (text === '/hooks') return
+  if (text === '/mail') {
+    try {
+      const result = await syncMailbox(db, opts.tenantId)
+      const triaged = result.triaged && 'error' in result.triaged
+        ? `Ошибка разбора: ${result.triaged.error}`
+        : result.triaged
+          ? `Решений: ${result.triaged.decisions}`
+          : 'Новых писем нет — разбор не требуется.'
+      const auto = result.autopilot
+        ? ` Автопилот: задач ${result.autopilot.tasks}, встреч ${result.autopilot.meetings}, в сводку ${result.autopilot.summarized}, проигнорировано ${result.autopilot.ignored}.`
+        : ''
+      await client.sendMessage(update.message!.chat.id,
+        `Разбор почты ${result.folder}: получено ${result.fetched}, новых ${result.added}. ${triaged}${auto}`)
+    } catch (e) {
+      await client.sendMessage(update.message!.chat.id, `Не удалось разобрать почту: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    return
+  }
   if (text === '/today') {
-    const date = process.env.DEMO_TODAY || new Date().toISOString().slice(0, 10)
-    const events = eventsForDay(db, opts.tenantId, date)
-    const fmt = (iso: string) => new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' }).format(new Date(iso))
-    const body = events.length ? events.map((e) => `• ${fmt(e.start)} ${e.summary}`).join('\n') : 'встреч нет'
-    await client.sendMessage(update.message!.chat.id, `Сегодня ${date}:\n${body}`)
+    const date = demoToday()
+    console.log(`[today] tenant=${opts.tenantId} date=${date}`)
+    const snapshot = todaySnapshot(db, opts.tenantId, date)
+    await client.sendMessage(update.message!.chat.id, renderToday(snapshot))
     return
   }
   if (text === '/protocols') {
     const rows = db.prepare(
-      'SELECT meeting_id, status, summary FROM protocol WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 10',
+      'SELECT protocol_no, meeting_id, status, summary FROM protocol WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 10',
     ).all(opts.tenantId) as { meeting_id: string; status: string; summary: string }[]
-    const body = rows.length ? rows.map((r) => `• [${r.status}] ${r.summary.slice(0, 80)}`).join('\n') : 'протоколов нет'
+    const body = rows.length ? rows.map((r) => `• №${r.protocol_no ?? '—'} [${r.status}] ${r.summary.slice(0, 80)}`).join('\n') : 'протоколов нет'
     await client.sendMessage(update.message!.chat.id, `Протоколы:\n${body}`)
     return
   }
   if (text === '/decisions') {
     const rows = pendingDecisions(db, opts.tenantId, 10)
     const body = rows.length ? rows.map((r, i) => `${i + 1}) [${r.action}] ${r.subject}`).join('\n') : 'решений нет'
-    await client.sendMessage(update.message!.chat.id, `Ждут решения:\n${body}`)
+    const keyboard = rows.map((r, i) => [
+      { text: `✅ ${i + 1}`, callback_data: `approve:${r.id}` },
+      { text: `❌ ${i + 1}`, callback_data: `reject:${r.id}` },
+    ])
+    await client.sendMessage(update.message!.chat.id, `Ждут решения:\n${body}`, {
+      replyMarkup: { inline_keyboard: keyboard },
+    })
     return
   }
   if (text === '/protocol_status' || text?.startsWith('/protocol_status ')) {

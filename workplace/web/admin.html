@@ -36,33 +36,64 @@
   .ktitle { font-size:13px; margin-bottom:6px; }
   .kmeta { display:flex; gap:4px; flex-wrap:wrap; }
   @media (max-width: 900px) { .kanban { grid-template-columns:1fr 1fr; } }
+
+  /* Business profile form */
+  #leader-profile { border:0; background:transparent; padding:0; }
+  #leader-profile::backdrop { background:rgba(3,8,18,.72); backdrop-filter:blur(3px); }
+  .profile-card { width:980px; max-width:96vw; max-height:90vh; display:flex; flex-direction:column; background:var(--panel); border:1px solid var(--line); border-radius:16px; overflow:hidden; box-shadow:0 24px 80px rgba(0,0,0,.45); }
+  .profile-head { display:flex; justify-content:space-between; align-items:flex-start; padding:20px 24px 16px; border-bottom:1px solid var(--line); background:linear-gradient(180deg,#16213a,#121a2e); }
+  .profile-kicker { color:var(--acc); font-size:11px; text-transform:uppercase; letter-spacing:.8px; margin-bottom:4px; }
+  .profile-head h2 { margin:0 0 4px; font-size:21px; }
+  .profile-head .muted { font-size:12px; }
+  .profile-icon { width:34px; height:34px; padding:0; font-size:18px; line-height:1; border-radius:9px; }
+  .profile-body { padding:20px 24px; overflow:auto; display:flex; flex-direction:column; gap:18px; }
+  .profile-section { border:1px solid var(--line); border-radius:12px; padding:14px 16px; background:#0f1728; }
+  .profile-section h3 { margin:0 0 12px; font-size:13px; font-weight:600; color:#dbe6ff; }
+  .profile-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .profile-field { display:flex; flex-direction:column; gap:6px; min-width:0; }
+  .profile-field.wide { grid-column:1/-1; }
+  .profile-field label { color:var(--muted); font-size:12px; }
+  .profile-field input, .profile-field textarea, .profile-field select { width:100%; background:#0b1323; border:1px solid #2a3a5c; border-radius:9px; padding:9px 11px; font:inherit; color:var(--text); }
+  .profile-field input:focus, .profile-field textarea:focus, .profile-field select:focus { outline:none; border-color:var(--acc); box-shadow:0 0 0 3px rgba(122,162,255,.13); }
+  .profile-field textarea { resize:vertical; min-height:82px; line-height:1.4; }
+  .profile-field textarea.tall { min-height:110px; }
+  .profile-hint { color:var(--muted); font-size:11px; }
+  .profile-advanced { border:1px dashed var(--line); border-radius:10px; padding:10px 12px; }
+  .profile-advanced summary { cursor:pointer; color:var(--muted); font-size:12px; }
+  .profile-advanced textarea { width:100%; margin-top:8px; background:#0b1323; color:var(--text); border:1px solid #2a3a5c; border-radius:8px; padding:10px; font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  .profile-actions { display:flex; gap:12px; align-items:center; padding:14px 24px; border-top:1px solid var(--line); background:#101a2d; }
+  .profile-actions button { background:#2d5bd1; border-color:#3b6bea; padding:9px 18px; font-weight:600; }
+  .profile-actions button:hover { background:#3768e0; border-color:var(--acc); }
+  .profile-actions .muted { font-size:12px; }
+  @media (max-width:760px) { .profile-grid { grid-template-columns:1fr; } .profile-body { padding:14px; } .profile-head, .profile-actions { padding-left:14px; padding-right:14px; } }
+
 </style>
 </head>
 <body>
 <header>
-  <h1>агент</h1>
+  <h1>помощник руководителя</h1>
   <select id="tenant"></select>
   <button id="refresh">обновить</button>
   <button id="abell" title="напоминания включены">🔔</button>
-  <a href="/" style="margin-left:auto">← к базе</a>
+  <a href="/" style="margin-left:auto">← к рабочему месту</a>
 </header>
 <div class="tabs">
   <button data-t="tasks" class="active">Задачи</button>
-  <button data-t="queue">Очередь агента</button>
-  <button data-t="drafts">Черновики</button>
-  <button data-t="hooks">Хуки</button>
-  <button data-t="triage">Триаж</button>
-  <button data-t="rules">Правила триажа</button>
+  <button data-t="triage">Разбор почты</button>
   <button data-t="learning">Обучение</button>
-  <button data-t="avatar">Аватар</button>
-  <button data-t="telemetry">Телеметрия</button>
-  <button data-t="tenants">Тенанты</button>
-  <button data-t="integrations">Интеграции</button>
+  <button data-t="tenants">Руководители</button>
   <button data-t="protocols">Протоколы</button>
-  <button data-t="outbox">Письма</button>
+  <button data-t="outbox">Почта</button>
   <button data-t="calendar">Календарь</button>
-  <button data-t="bot">Бот</button>
-  <button data-t="scheduler">Расписание</button>
+  <button data-t="queue" hidden>Очередь агента</button>
+  <button data-t="drafts" hidden>Черновики</button>
+  <button data-t="hooks" hidden>Хуки</button>
+  <button data-t="rules" hidden>Правила триажа</button>
+  <button data-t="avatar" hidden>Аватар</button>
+  <button data-t="telemetry" hidden>Телеметрия</button>
+  <button data-t="integrations" hidden>Интеграции</button>
+  <button data-t="bot" hidden>Бот</button>
+  <button data-t="scheduler" hidden>Расписание</button>
 </div>
 <div id="crumbs" class="muted" style="margin:10px 18px 0"></div>
 <main id="view"></main>
@@ -87,11 +118,53 @@
   </div>
 </dialog>
 <dialog id="leader-profile">
-  <div class="card" style="width:760px; max-width:94vw">
-    <div class="row"><strong>Профиль руководителя</strong><span class="muted" id="p-tenant"></span><span style="flex:1"></span><button onclick="document.getElementById('leader-profile').close()">×</button></div>
-    <div class="row"><span class="muted">файл</span><input id="p-path" style="flex:1"></div>
-    <textarea id="p-yaml" rows="20" style="width:100%; font-family:ui-monospace,Consolas,monospace; font-size:12px"></textarea>
-    <div class="row"><button onclick="saveProfile()">сохранить</button><span class="muted" id="p-status"></span></div>
+  <div class="profile-card">
+    <div class="profile-head">
+      <div>
+        <div class="profile-kicker">Настройка</div>
+        <h2>Профиль руководителя</h2>
+        <span id="p-tenant" hidden></span>
+      </div>
+      <button class="profile-icon" onclick="document.getElementById('leader-profile').close()">×</button>
+    </div>
+    <div class="profile-body">
+      <section class="profile-section">
+        <h3>Основное</h3>
+        <div class="profile-grid">
+          <div class="profile-field"><label for="p-name">Имя</label><input id="p-name" placeholder="Например, Владимир Владимирович"></div>
+          <div class="profile-field"><label for="p-role">Роль</label><input id="p-role" placeholder="Например, директор по развитию"></div>
+          <div class="profile-field"><label for="p-style">Стиль общения</label><input id="p-style" placeholder="Коротко и по делу"></div>
+          <div class="profile-field"><label for="p-tz">Часовой пояс</label><input id="p-tz" value="Europe/Moscow"></div>
+        </div>
+      </section>
+      <section class="profile-section">
+        <h3>Цели руководителя</h3>
+        <div class="profile-field wide"><label for="p-goals">По одной на строке</label><textarea id="p-goals" class="tall" placeholder="Запустить партнёрский канал&#10;Сократить срок ответа клиентам"></textarea><div class="profile-hint">Используются при разборе писем и подготовке решений.</div></div>
+      </section>
+      <section class="profile-section">
+        <h3>Границы и автоматизация</h3>
+        <div class="profile-grid">
+          <div class="profile-field"><label for="p-never">Нельзя без руководителя</label><textarea id="p-never" placeholder="деньги и бюджеты&#10;кадры"></textarea><div class="profile-hint">Эти темы всегда идут на подтверждение.</div></div>
+          <div class="profile-field"><label for="p-auto">Можно автоматически</label><textarea id="p-auto" placeholder="перенос внутренних встреч&#10;отказ от рассылок"></textarea><div class="profile-hint">Только безопасная внутренняя рутина.</div></div>
+        </div>
+      </section>
+      <section class="profile-section">
+        <h3>Куда присылать</h3>
+        <div class="profile-grid">
+          <div class="profile-field"><label for="p-approvals">Подтверждения</label><select id="p-approvals"><option value="telegram">Telegram</option><option value="email">Email</option><option value="cli">CLI</option></select></div>
+          <div class="profile-field"><label for="p-reports">Отчёты</label><select id="p-reports"><option value="telegram">Telegram</option><option value="email">Email</option><option value="cli">CLI</option></select></div>
+          <div class="profile-field wide"><label for="p-path">Файл профиля</label><input id="p-path" placeholder="profiles/vladimir.yaml"></div>
+        </div>
+      </section>
+      <details class="profile-advanced">
+        <summary>YAML для разработчика</summary>
+        <textarea id="p-yaml" rows="12"></textarea>
+      </details>
+    </div>
+    <div class="profile-actions">
+      <button onclick="saveProfile()">Сохранить профиль</button>
+      <span class="muted" id="p-status"></span>
+    </div>
   </div>
 </dialog>
 <dialog id="hedit">
@@ -154,14 +227,14 @@ async function render() {
         <div class="colhead">${c.title} <span class="pill">${rows.filter(r => c.match.includes(r.status)).length}</span></div>
         ${rows.filter(r => c.match.includes(r.status)).map(r => `<div class="kcard" draggable="true" data-id="${esc(r.id)}">
           <div class="ktitle">${esc(r.title)}</div>
-          <div class="kmeta">${pill(r.kind)} ${pill(r.executor)}${r.agent_state ? ' ' + pill(r.agent_state) : ''}
+          <div class="kmeta">${pill(r.kind)} ${pill(r.executor)} ${pill(r.assignee_name ?? 'без исполнителя')}${r.agent_state ? ' ' + pill(r.agent_state) : ''}
             <button onclick="event.stopPropagation();openTaskPlan('${esc(r.id)}')">план</button></div>
         </div>`).join('')}
       </div>`).join('')}</div></div>`
       bindKanban()
     } else {
-      view.innerHTML = `<div class="card">${toggle}<table><tr><th>Задача</th><th>Вид</th><th>Исполнитель</th><th>Статус</th><th>Агент</th><th></th></tr>
-      ${rows.map(r => `<tr><td>${esc(r.title)}</td><td>${pill(r.kind)}</td><td>${pill(r.executor)}</td><td>${pill(r.status)}</td><td>${pill(r.agent_state || '—')}</td>
+      view.innerHTML = `<div class="card">${toggle}<table><tr><th>Задача</th><th>Вид</th><th>Исполнитель</th><th>Сотрудник</th><th>Статус</th><th>Агент</th><th></th></tr>
+      ${rows.map(r => `<tr><td>${esc(r.title)}</td><td>${pill(r.kind)}</td><td>${pill(r.executor)}</td><td>${esc(r.assignee_name ?? '—')}</td><td>${pill(r.status)}</td><td>${pill(r.agent_state || '—')}</td>
       <td><button onclick="openTaskPlan('${r.id}')">план</button>${r.executor==='agent' && ['todo','inbox'].includes(r.status) ? `<button onclick="runAgent('${r.id}')">запустить</button>` : ''}</td></tr>`).join('')}</table></div>`
     }
   }
@@ -291,11 +364,18 @@ async function render() {
   }
   if (tab === 'tenants') {
     const rows = await (await fetch('/api/tenants')).json()
-    view.innerHTML = `<div class="card"><table><tr><th>id</th><th>имя</th><th>чат</th><th>профиль</th></tr>
+    view.innerHTML = `<div class="card"><h3 style="margin-top:0">Руководители</h3><table><tr><th>id</th><th>имя</th><th>чат</th><th>профиль</th></tr>
       ${rows.map(t => `<tr><td>${esc(t.id)}</td><td>${esc(t.name)}</td><td>${esc(t.chatId||'—')}</td><td>${esc(t.profilePath||'—')}</td>
       <td><button onclick="editProfile('${esc(t.id)}')">профиль</button>
       <button onclick="deleteTenant('${esc(t.id)}')">удалить</button></td></tr>`).join('')}</table>
-      <div class="row" style="margin-top:12px"><input id="nid" placeholder="id" size="10"><input id="nname" placeholder="имя" size="18"><input id="nchat" placeholder="chat id" size="12"><input id="nprof" placeholder="профиль (profiles/x.yaml)" size="22"><button onclick="createTenant()">создать</button></div></div>`
+      <div class="row" style="margin-top:18px"><strong>Добавить руководителя</strong><span class="muted">ID — латиницей, имя — как показывать в системе</span></div>
+      <div class="row" style="margin-top:8px">
+        <input id="nid" placeholder="ID (например, vladimir)" size="16">
+        <input id="nname" placeholder="Имя руководителя" size="22">
+        <input id="nchat" placeholder="Telegram chat id (необязательно)" size="28">
+        <input id="nprof" placeholder="profiles/vladimir.yaml" size="22">
+        <button onclick="createTenant()">Создать руководителя</button>
+      </div></div>`
   }
   if (tab === 'integrations') {
     const rows = await api('/api/integrations')
@@ -376,7 +456,7 @@ async function render() {
     view.innerHTML = `<div class="card"><div class="row"><h3>${calendarDate}</h3>
       <input type="date" id="cal-date" value="${calendarDate}" onchange="calendarDate=this.value;render()"></div>
       <div class="row" style="margin:6px 0; flex-wrap:wrap">
-        ${['2026-11-23','2026-11-24','2026-11-25','2026-11-26','2026-11-27','2026-11-28'].map((d) => `<button onclick="calendarDate='${d}';render()" class="${d === calendarDate ? '' : 'muted'}">${d.slice(8,10)}.11</button>`).join(' ')}
+        ${Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);return d.toISOString().slice(0,10)}).map((d) => `<button onclick="calendarDate='${d}';render()" class="${d === calendarDate ? '' : 'muted'}">${d.slice(8,10)}.11</button>`).join(' ')}
       </div>
       <div class="row" style="margin:10px 0; flex-wrap:wrap">
         <input id="cal-summary" placeholder="название встречи" style="flex:1; min-width:200px">
@@ -1040,18 +1120,68 @@ async function createTenant() {
   render()
 }
 
+function profileValues(id) {
+  return document.getElementById(id).value.split('\n').map((x) => x.trim()).filter(Boolean)
+}
+
+function profileDefault() {
+  return {
+    name: '', role: 'Руководитель',
+    goals: ['Освободить время под стратегию'],
+    neverWithoutApproval: ['Деньги и договоры'],
+    autoAllowed: ['Напоминания и сводки'],
+    channels: { approvals: 'telegram', reports: 'telegram' },
+    style: 'Коротко и по делу', timezone: 'Europe/Moscow',
+  }
+}
+
+function fillProfileForm(profile) {
+  const p = profile || profileDefault()
+  document.getElementById('p-name').value = p.name || ''
+  document.getElementById('p-role').value = p.role || ''
+  document.getElementById('p-goals').value = (p.goals || []).join('\n')
+  document.getElementById('p-never').value = (p.neverWithoutApproval || []).join('\n')
+  document.getElementById('p-auto').value = (p.autoAllowed || []).join('\n')
+  document.getElementById('p-approvals').value = p.channels?.approvals || 'telegram'
+  document.getElementById('p-reports').value = p.channels?.reports || 'telegram'
+  document.getElementById('p-tz').value = p.timezone || 'Europe/Moscow'
+  document.getElementById('p-style').value = p.style || ''
+}
+
+function buildProfileYaml() {
+  const q = (v) => JSON.stringify(String(v || ''))
+  const list = (id) => profileValues(id).map((x) => `  - ${q(x)}`).join('\n')
+  return [
+    `name: ${q(document.getElementById('p-name').value.trim())}`,
+    `role: ${q(document.getElementById('p-role').value.trim())}`,
+    'goals:',
+    list('p-goals'),
+    'neverWithoutApproval:',
+    list('p-never'),
+    'autoAllowed:',
+    list('p-auto'),
+    'channels:',
+    `  approvals: ${q(document.getElementById('p-approvals').value)}`,
+    `  reports: ${q(document.getElementById('p-reports').value)}`,
+    `style: ${q(document.getElementById('p-style').value.trim())}`,
+    `timezone: ${q(document.getElementById('p-tz').value.trim())}`,
+  ].join('\n')
+}
+
 async function editProfile(id) {
   const data = await api('/api/profile?tenant=' + encodeURIComponent(id))
   document.getElementById('p-tenant').textContent = id
   document.getElementById('p-path').value = data.path
   document.getElementById('p-yaml').value = data.yaml
+  fillProfileForm(data.profile)
   document.getElementById('p-status').textContent = data.exists ? '' : 'новый профиль'
   document.getElementById('leader-profile').showModal()
 }
 
 async function saveProfile() {
   const id = document.getElementById('p-tenant').textContent
-  const yaml = document.getElementById('p-yaml').value
+  const yaml = buildProfileYaml()
+  document.getElementById('p-yaml').value = yaml
   const path = document.getElementById('p-path').value.trim()
   const status = document.getElementById('p-status')
   status.textContent = 'проверяю…'

@@ -159,8 +159,10 @@ function formatBlockLine(block: DigestPlan['blocks'][number]): string {
   const startShort = shortTime(start)
   const endShort = shortTime(end)
   let time = ''
-  if (startShort && endShort) time = startShort === endShort ? startShort : `${startShort}${BLOCK_DASH}${endShort}`
-  else time = startShort || endShort
+  if (clean(block?.kind) !== 'задача') {
+    if (startShort && endShort) time = startShort === endShort ? startShort : `${startShort}${BLOCK_DASH}${endShort}`
+    else time = startShort || endShort
+  }
   // END_BLOCK_BLOCK_TIME
 
   return `${BULLET} ${time ? `${time} ` : ''}${title}`
@@ -182,7 +184,9 @@ function formatDecisionLine(decision: DigestDecision, number: number): string {
   const category = categoryLabel(decision?.category)
   const head = `${number})${action ? ` [${action}]` : ''}${category ? ` [${category}]` : ''} ${subject}`.trimEnd()
 
-  return reason ? `${head} ${DECISION_DASH} ${reason}` : head
+  const assignee = clean(decision?.assignee)
+  const delegatedTo = /делегир/i.test(action) && assignee ? ` ${DECISION_DASH} ${assignee}` : ''
+  return reason ? `${head} ${DECISION_DASH} ${reason}${delegatedTo}` : `${head}${delegatedTo}`
 }
 // END_METHOD_formatDecisionLine
 
@@ -196,7 +200,15 @@ function formatDecisionLine(decision: DigestDecision, number: number): string {
 // END_CONTRACT: buildDigest
 export function buildDigest(input: DigestInput): DigestMessage {
   const limit = normalizeDecisionLimit(input.maxDecisions)
-  const blocks = (input.plan.blocks ?? []).slice(0, MAX_BLOCKS)
+  const blockRank = (kind: string): number => {
+    const k = clean(kind)
+    if (k === 'встреча') return 0
+    if (k === 'фокус') return 1
+    return 2
+  }
+  const blocks = [...(input.plan.blocks ?? [])]
+    .sort((a, b) => blockRank(a.kind) - blockRank(b.kind) || clean(a.start).localeCompare(clean(b.start)))
+    .slice(0, MAX_BLOCKS)
   // Решение без id нельзя отправить кнопкой: parseCallback отвергнет пустой id.
   const decisions = (input.decisions ?? [])
     .filter((decision) => typeof decision?.id === 'string' && decision.id.trim().length > 0)

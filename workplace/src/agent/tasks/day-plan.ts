@@ -324,7 +324,7 @@ export function buildDayPlan(input: DayPlanInput): DayPlan {
   blocks.sort(compareBlocks)
   const summary =
     `встреч ${meetings.length}, задач к сроку ${dueToday.length}, ` +
-    `просрочено ${overdue.length}, фокус-блоков ${focusAdded}`
+    `просрочено ${overdue.length}`
   return { date: dateKey, blocks, overdue, questions, summary }
   // END_BLOCK_BUILD_RESULT
 }

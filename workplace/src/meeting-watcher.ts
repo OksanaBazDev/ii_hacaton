@@ -7,10 +7,12 @@
 //   LINKS: scripts/meeting-watcher.ts, deploy/docker-compose.yml
 // END_MODULE_CONTRACT
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Db } from './db.ts'
 import { importMeeting } from './importer.ts'
+import { DION_ROOM_URL } from './core/dion.ts'
+import { createEvent as createYandexEvent } from './connectors/yandex.ts'
 import { runProtocol } from './agent/tasks/protocol.ts'
 import type { ProtocolRunner } from './agent/tasks/protocol.ts'
 
@@ -56,6 +58,32 @@ function ensureWatcherTable(db: Db): void {
   )`)
 }
 
+async function ensureMeetingCalendarEvent(db: Db, meetingId: string, tenantId: string): Promise<void> {
+  const meeting = db.prepare(
+    'SELECT title, started_at, ended_at, participants_json FROM meeting WHERE id = ? AND tenant_id = ?',
+  ).get(meetingId, tenantId) as { title: string; started_at: string; ended_at: string; participants_json: string | null } | undefined
+  if (!meeting) return
+  const existing = db.prepare(
+    'SELECT id FROM calendar_event WHERE tenant_id = ? AND start_at = ? AND summary = ?',
+  ).get(tenantId, meeting.started_at, meeting.title)
+  if (existing) return
+  let external: { id?: string; uid?: string } | undefined
+  try {
+    external = await createYandexEvent({
+      summary: meeting.title,
+      start: meeting.started_at,
+      end: meeting.ended_at,
+      description: `Встреча записана в Dion\nПодключиться: ${DION_ROOM_URL}`,
+      location: DION_ROOM_URL,
+    }) as { id?: string; uid?: string }
+  } catch {}
+  db.prepare(`INSERT OR IGNORE INTO calendar_event
+    (id, tenant_id, uid, summary, start_at, end_at, categories, organizer, attendees, recurring, link, imported_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'meeting', NULL, ?, 0, ?, ?)`,
+  ).run(`meeting:${meetingId}`, tenantId, external?.uid ?? external?.id ?? `meeting:${meetingId}`, meeting.title,
+    meeting.started_at, meeting.ended_at, meeting.participants_json ?? '', DION_ROOM_URL, new Date().toISOString())
+}
+
 function readMeta(folder: string): MeetingMeta | null {
   try {
     const raw = JSON.parse(readFileSync(join(folder, 'meeting.json'), 'utf8')) as { meeting?: MeetingMeta } & MeetingMeta
@@ -91,21 +119,40 @@ export async function runMeetingWatcher(opts: WatcherOptions): Promise<WatcherRe
 
   for (const meeting of meetings.slice(0, limit)) {
     const meetingId = meeting.meta.id!
-    const state = opts.db.prepare('SELECT status, protocol_id, message_id, attempts FROM meeting_watcher WHERE meeting_id = ?').get(meetingId) as
-      | { status: string; protocol_id: string | null; message_id: number | null; attempts: number }
+    const state = opts.db.prepare('SELECT status, protocol_id, message_id, attempts, last_error, updated_at FROM meeting_watcher WHERE meeting_id = ?').get(meetingId) as
+      | { status: string; protocol_id: string | null; message_id: number | null; attempts: number; last_error: string | null; updated_at: string }
       | undefined
+    // Recorder writes checkpoints while the meeting is still running. Do not build
+    // a protocol from a partial transcript: wait until meeting.md is stable.
+    let transcriptMtime = 0
+    try {
+      transcriptMtime = statSync(join(meeting.folder, 'meeting.md')).mtimeMs
+    } catch {}
+    if (transcriptMtime && Date.now() - transcriptMtime < 60_000) {
+      result.skipped++
+      continue
+    }
     if (state?.status === 'done') {
       const linked = state.protocol_id
         ? opts.db.prepare('SELECT 1 FROM protocol WHERE id = ?').get(state.protocol_id)
         : null
-      if (linked) {
+      if (linked && (!transcriptMtime || transcriptMtime <= Date.parse(state.updated_at) + 5_000)) {
         result.skipped++
         continue
       }
-      // state говорит done, но протокол удалён/потерян — обрабатываем заново
-      log(`reset stale done ${meetingId}`)
+      // Transcript changed after the previous protocol — regenerate it.
+      log(`reprocess changed transcript ${meetingId}`)
     }
     // Не долбим бесконечно одну и ту же сломанную встречу.
+    // Но пустой транскрипт — не ошибка: ждём, пока recorder допишет сегменты.
+    const waitingForSegments = state?.status === 'error' && /нет сегментов/i.test(state.last_error ?? '');
+    if (waitingForSegments) {
+      opts.db.prepare("UPDATE meeting_watcher SET status = 'waiting', attempts = 0, updated_at = ? WHERE meeting_id = ?")
+        .run(new Date().toISOString(), meetingId)
+      log(`wait ${meetingId}: транскрипт ещё не готов`)
+      result.skipped++
+      continue
+    }
     if (state?.status === 'error' && state.attempts >= 3) {
       result.skipped++
       log(`skip ${meetingId}: попыток ${state.attempts}`)
@@ -120,6 +167,7 @@ export async function runMeetingWatcher(opts: WatcherOptions): Promise<WatcherRe
 
     try {
       await importMeeting(opts.db, meeting.folder, { tenantId: opts.tenantId })
+      await ensureMeetingCalendarEvent(opts.db, meetingId, opts.tenantId)
       result.imported++
       log(`imported ${meetingId}`)
 
@@ -157,8 +205,8 @@ export async function runMeetingWatcher(opts: WatcherOptions): Promise<WatcherRe
           const token = process.env.TELEGRAM_BOT_TOKEN ?? ''
           if (!token) throw new Error('нет TELEGRAM_BOT_TOKEN')
           const client = new TelegramClient({ token })
-          const sent = await sendProtocol(opts.db, client, { protocolId, chatId: opts.chatId })
-          messageId = sent.message_id
+          const sent = await sendProtocol(opts.db, client, { protocolId, chatId: opts.chatId }) as { messageId?: number; message_id?: number }
+          messageId = sent.messageId ?? sent.message_id ?? null
         } else {
           throw new Error('нет chatId для отправки протокола')
         }
@@ -172,10 +220,17 @@ export async function runMeetingWatcher(opts: WatcherOptions): Promise<WatcherRe
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       result.errors.push({ meetingId, error: message })
-      opts.db.prepare(
-        "UPDATE meeting_watcher SET status = 'error', attempts = attempts + 1, last_error = ?, updated_at = ? WHERE meeting_id = ?",
-      ).run(message.slice(0, 1000), new Date().toISOString(), meetingId)
-      log(`error ${meetingId}: ${message}`)
+      if (/нет сегментов/i.test(message)) {
+        opts.db.prepare(
+          "UPDATE meeting_watcher SET status = 'waiting', attempts = 0, last_error = ?, updated_at = ? WHERE meeting_id = ?",
+        ).run(message.slice(0, 1000), new Date().toISOString(), meetingId)
+        log(`wait ${meetingId}: ${message}`)
+      } else {
+        opts.db.prepare(
+          "UPDATE meeting_watcher SET status = 'error', attempts = attempts + 1, last_error = ?, updated_at = ? WHERE meeting_id = ?",
+        ).run(message.slice(0, 1000), new Date().toISOString(), meetingId)
+        log(`error ${meetingId}: ${message}`)
+      }
     }
   }
   return result

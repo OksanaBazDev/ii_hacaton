@@ -8,6 +8,11 @@
 // END_MODULE_CONTRACT
 
 import { createServer } from 'node:http'
+import { demoToday } from './core/demo-date.ts'
+import { todaySnapshot } from './core/today.ts'
+import { syncMailbox } from './core/mail-sync.ts'
+import { DION_ROOM_URL } from './core/dion.ts'
+import { listDebtors, notifyDebtors } from './core/debtors.ts'
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync, appendFileSync, existsSync } from 'node:fs'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { dirname, join } from 'node:path'
@@ -85,8 +90,8 @@ function overview(tenant: string) {
        (SELECT COUNT(*) FROM meeting WHERE tenant_id = ?) AS meetings,
        (SELECT COUNT(*) FROM segment s JOIN meeting m ON m.id = s.meeting_id WHERE m.tenant_id = ?) AS segments,
        (SELECT COUNT(*) FROM extract e JOIN meeting m ON m.id = e.meeting_id WHERE m.tenant_id = ?) AS extracts,
-       (SELECT COUNT(*) FROM meeting WHERE attribution_status = 'needs_review') AS review`,
-    tenant, tenant, tenant,
+       (SELECT COUNT(*) FROM extract e2 JOIN meeting m2 ON m2.id = e2.meeting_id WHERE m2.tenant_id = ? AND e2.status = 'proposed') AS review`,
+    tenant, tenant, tenant, tenant,
   )
   const top = all(
     `SELECT m.id, m.title, m.started_at, COUNT(e.id) AS n
@@ -346,6 +351,16 @@ async function handle(req: any, res: any) {
       )
     return json(res, rows)
   }
+  if (url.pathname === '/api/debtors') {
+    return json(res, listDebtors(db, tenant, demoToday()))
+  }
+  if (url.pathname === '/api/debtors/notify' && req.method === 'POST') {
+    try {
+      return json(res, await notifyDebtors(db, tenant, demoToday()))
+    } catch (e) {
+      return json(res, { error: e instanceof Error ? e.message : String(e) }, 500)
+    }
+  }
   if (url.pathname === '/api/tasks') {
     const status = url.searchParams.get('status')
     const project = url.searchParams.get('project')
@@ -550,10 +565,10 @@ async function handle(req: any, res: any) {
       const client = new TelegramClient({ token })
       if (job === 'morning') {
         const { sendDigest } = await import('./api/telegram.ts')
-        await sendDigest(db, client, { tenantId: tenant, chatId, date: process.env.DEMO_TODAY || undefined })
+        await sendDigest(db, client, { tenantId: tenant, chatId, date: demoToday() })
       } else if (job === 'deadlines') {
         const { dueTasks, renderDueMessage } = await import('./core/deadlines.ts')
-        const message = renderDueMessage(dueTasks(db, tenant, process.env.DEMO_TODAY || new Date().toISOString().slice(0, 10)))
+        const message = renderDueMessage(dueTasks(db, tenant, demoToday()))
         if (message) await client.sendMessage(chatId, message)
       } else if (job === 'queue') {
         const { pickAgentTasks, runAgentTask } = await import('./agent/tasks/runner.ts')
@@ -796,12 +811,20 @@ async function handle(req: any, res: any) {
     for await (const chunk of req) body += chunk
     const { summary, start, end } = JSON.parse(body || '{}')
     if (!summary || !start) return json(res, { error: 'нужны summary и start' }, 400)
+    const localId = `manual:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
+    let external: { id?: string; uid?: string } | undefined
+    let externalError = ''
     try {
-      const { CalendarEwsClient } = await import('./connectors/calendar-ews.ts')
-      const created = await new CalendarEwsClient().createEvent({
-        subject: summary, start, end: end ?? start, body: 'создано из админки',
-      }) as { id?: string }
-      return json(res, { ok: true, id: created?.id ?? null })
+      const { createEvent } = await import('./connectors/yandex.ts')
+      external = await createEvent({ summary, start, end: end ?? start, description: 'создано из админки', location: DION_ROOM_URL }) as { id?: string; uid?: string }
+    } catch (e) {
+      externalError = e instanceof Error ? e.message : String(e)
+    }
+    try {
+      db.prepare(`INSERT OR REPLACE INTO calendar_event(id, tenant_id, uid, summary, start_at, end_at, categories, organizer, attendees, recurring, link, imported_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'manual', 'Руководитель', '', 0, ?, ?)`)
+        .run(localId, tenant, external?.uid ?? external?.id ?? localId, summary, start, end ?? start, DION_ROOM_URL, new Date().toISOString())
+      return json(res, { ok: true, id: localId, externalId: external?.id ?? null, externalError: externalError || null })
     } catch (e) {
       return json(res, { error: e instanceof Error ? e.message : String(e) }, 500)
     }
@@ -1066,32 +1089,8 @@ async function handle(req: any, res: any) {
   }
   if (url.pathname === '/api/yandex/mail/sync' && req.method === 'POST') {
     try {
-      const { listMail } = await import('./connectors/yandex.ts')
-      const { storeSignal } = await import('./ingest/signals.ts')
-      const messages = listMail({ limit: 30 })
-      let added = 0
-      for (const m of messages) {
-        const signal = storeSignal(db, {
-          channel: 'mail',
-          externalId: m.messageId ?? `yandex:${m.uid}`,
-          tenantId: tenant,
-          author: m.from,
-          subject: m.subject,
-          body: m.body || m.preview,
-          receivedAt: m.date,
-        })
-        if (signal.isNew) added++
-      }
-      let triaged: unknown = null
-      if (added > 0) {
-        try {
-          const { triageSignals } = await import('./agent/tasks/triage.ts')
-          triaged = await triageSignals(db, { tenantId: tenant, limit: 30, batchSize: 5 })
-        } catch (e) {
-          triaged = { error: e instanceof Error ? e.message : String(e) }
-        }
-      }
-      return json(res, { ok: true, fetched: messages.length, added, triaged })
+      const result = await syncMailbox(db, tenant)
+      return json(res, { ok: true, ...result })
     } catch (e) {
       return json(res, { error: e instanceof Error ? e.message : String(e) }, 500)
     }
@@ -1477,7 +1476,7 @@ async function handle(req: any, res: any) {
       const chatId = (db.prepare("SELECT value FROM app_setting WHERE key = 'followup:demo_chat'").get() as { value: string } | undefined)?.value
         ?? process.env.TELEGRAM_CHAT_ID ?? ''
       if (!token || !chatId) return json(res, { error: 'нужны токен и chat id' }, 400)
-      const today = process.env.DEMO_TODAY || new Date().toISOString().slice(0, 10)
+      const today = demoToday()
       const rows = db.prepare(
         `SELECT t.id, t.title, t.assignee_name, t.due, f.role FROM task t
          LEFT JOIN protocol_followup f ON f.task_id = t.id
@@ -1900,7 +1899,14 @@ async function handle(req: any, res: any) {
     const text = existsSync(path)
       ? readFileSync(path, 'utf8')
       : `name: Новый руководитель\nrole: Руководитель\ngoals:\n  - Освободить время под стратегию\nneverWithoutApproval:\n  - Деньги и договоры\nautoAllowed:\n  - Напоминания и сводки\nchannels:\n  approvals: telegram\n  reports: telegram\nstyle: Коротко и по делу\ntimezone: Europe/Moscow\n`
-    return json(res, { path, yaml: text, exists: existsSync(path) })
+    let profile: unknown = null
+    if (existsSync(path)) {
+      try {
+        const { loadProfileFromYaml } = await import('./core/profile.ts')
+        profile = loadProfileFromYaml(text)
+      } catch {}
+    }
+    return json(res, { path, yaml: text, exists: existsSync(path), profile })
   }
   if (url.pathname === '/api/tenants') return json(res, listTenants(db))
   if (url.pathname === '/api/tenants/create' && req.method === 'POST') {
@@ -1916,7 +1922,7 @@ async function handle(req: any, res: any) {
   }
   if (url.pathname === '/api/protocols') {
     return json(res, all(
-      `SELECT p.id, p.meeting_id, p.tenant_id, p.summary, json_extract(p.payload, '$.title') AS title, p.status, p.created_at,
+      `SELECT p.id, p.meeting_id, p.tenant_id, p.summary, json_extract(p.payload, '$.title') AS title, p.status, p.created_at, p.protocol_no,
               (SELECT url FROM external_link WHERE entity_type = 'protocol' AND entity_id = p.id AND system = 'confluence') AS confluence_url
        FROM protocol p WHERE p.tenant_id = ? ORDER BY p.created_at DESC LIMIT 50`,
       tenant,
@@ -1932,8 +1938,11 @@ async function handle(req: any, res: any) {
     return json(res, rows)
   }
   if (url.pathname === '/api/calendar') {
-    const date = url.searchParams.get('date') ?? process.env.DEMO_TODAY ?? new Date().toISOString().slice(0, 10)
+    const date = url.searchParams.get('date') ?? demoToday()
     return json(res, eventsForDay(db, tenant, date))
+  }
+  if (url.pathname === '/api/today') {
+    return json(res, todaySnapshot(db, tenant, demoToday()))
   }
 
   // статика
